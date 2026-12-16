@@ -1213,5 +1213,71 @@ if (window.AndroidOCR) {
     document.head.append(style);
 }
 </script>
+<script>
+/* second pass: give each word to the nearest printed label line, for values printed above or below it */
+function anchorRows(annotation) {
+    const rows = toRows(annotation), words = rows.flatMap(r => r.words);
+    if (!words.length) return [];
+    const label = /^(ना\.|नाम|जन्म|स्थायी|बाबु|बुबा|आमा|ठेगाना|पति|गा\.|न\.पा|जारी|मिति|जिल्ला)/;
+    const anchors = rows.filter(r => label.test(r.words[0].text)).map(r => ({ y: r.words[0].y, words: [] }));
+    words.forEach(w => {
+        const near = anchors.reduce((a, b) => !a || Math.abs(b.y - w.y) < Math.abs(a.y - w.y) ? b : a, null);
+        if (near && Math.abs(near.y - w.y) < w.h * 1.5) near.words.push(w);
+    });
+    anchors.forEach(a => a.words.sort((p, q) => p.x - q.x));
+    return anchors.filter(a => a.words.length);
+}
+
+/* backup: tap a box, then tap words to put them in it */
+let pickTarget = null;
+document.addEventListener('focusin', e => { if (e.target.matches('.form-grid input[type=text]')) pickTarget = e.target; });
+function showWords(box, rows) {
+    let panel = box.querySelector('.ciz-words');
+    if (!panel) { panel = document.createElement('div'); panel.className = 'ciz-words'; box.append(panel); }
+    panel.innerHTML = '<b>पढिएको पाठ: तलको कोठा थिचेर, यहाँका शब्द थिच्नुहोस्</b>';
+    rows.forEach(r => {
+        const line = document.createElement('p');
+        r.words.forEach(w => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.textContent = w.text;
+            b.onclick = () => {
+                if (!pickTarget) return;
+                pickTarget.value = DOTS(pickTarget.value) ? w.text : pickTarget.value + ' ' + w.text;
+                pickTarget.dispatchEvent(new Event('input', { bubbles: true }));
+            };
+            line.append(b, ' ');
+        });
+        panel.append(line);
+    });
+}
+
+if (window.AndroidOCR) {
+    MIN_CONF = 40;
+    const found = new WeakMap();   // photo -> what was read on it
+    const read = file => new Promise(async (resolve, reject) => {
+        const id = Math.floor(Math.random() * 1e9), previous = window.onOcr;
+        window.onOcr = (i, words, error) => {
+            if (i !== id) return previous(i, words, error);
+            window.onOcr = previous;
+            error ? reject(new Error(error)) : resolve({ pages: [{ blocks: [{ paragraphs: [{ words }] }] }] });
+        };
+        AndroidOCR.recognize(id, await toJpeg(file));
+    });
+    readWithVision = async files => {
+        const out = {}, all = [];
+        for (const f of files) {
+            if (!found.has(f)) found.set(f, await read(f));
+            const a = found.get(f);
+            [toRows(a), anchorRows(a)].forEach(rows =>
+                Object.entries(parseCitizenship(rows)).forEach(([k, v]) => out[k] ||= v));
+            all.push(...toRows(a));
+        }
+        const who = Object.keys(cizImages).find(k => cizImages[k].file === files[0])[0];
+        showWords(document.querySelector(`.ciz-box input[onchange*="'${who}'"]`).closest('.ciz-box'), all);
+        return out;
+    };
+}
+</script>
+<style>.ciz-words p { margin: 4px 0; text-indent: 0; } .ciz-words button { padding: 4px 8px; margin: 2px; }</style>
 </body>
 </html>
