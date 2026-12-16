@@ -951,7 +951,11 @@ function ageFrom(p, now = new Date()) {
         const bsYear = now.getFullYear() + (m > 4 || (m === 4 && d >= 14) ? 57 : 56);
         const bsMonth = ((m + (d >= 16 ? 9 : 8) - 1) % 12) + 1;
         age = bsYear - en(p.bsYear) - (p.bsMonth && +en(p.bsMonth) > bsMonth ? 1 : 0);
-    } else if (p.adYear) age = now.getFullYear() - p.adYear;
+    } else if (p.adYear) {
+        age = now.getFullYear() - +p.adYear;
+        const mi = p.adMonth ? ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'].indexOf(p.adMonth.toUpperCase()) : -1;
+        if (mi > now.getMonth()) age--;
+    }
     return age >= 16 && age <= 110 ? np(String(age)) : '';
 }
 
@@ -1035,7 +1039,7 @@ function parseCitizenship(lines) {
     const D = '[0-9०-९]', W = '[\\u0900-\\u0963\\u0971-\\u097F]+', S = '[\\s:ः\\-–.,]*';
     const re = s => new RegExp(s);
     const NAME = '(' + W + '(?: ' + W + '){0,3}?)(?=\\s*(?:लिङ|ठेगाना|नागरिकता|ना\\.|जन्म|स्थायी|[^\\u0900-\\u097F\\s]|$))';
-    const DATE = '(' + D + '{4}\\s*[/\\-.।]\\s*' + D + '{1,2}\\s*[/\\-.।]\\s*' + D + '{1,2})';
+    const DATE = '(' + D + '{4}\\s*[/\\-.।]\\s*' + D + '{1,3}\\s*[/\\-.।]\\s*' + D + '{1,3})';
     const start = rows.findIndex(r => /स्थायी\s*बास/.test(r.text));
     const perm = start < 0 ? [] : rows.slice(start, start + 3).filter(r => !/जन्म\s*मिति/.test(r.text));
 
@@ -1051,6 +1055,42 @@ function parseCitizenship(lines) {
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
     grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
+    grab('bsDay', re('गते' + S + '(' + D + '{1,2})'));
+    /* birth year is often misread around its label, so look wider before giving up */
+    grab('bsYear', re('(?:साल|जन्म\\s*मिति)[^0-9०-९]{0,14}([२2][०0]' + D + '{2})'));
+    if (!out.bsYear) {
+        const br = rows.find(r => /जन्म\s*मि|महिना|गते/.test(r.text) && /[२2][०0][०-९0-9]{2}/.test(r.text));
+        const bm = br && /([२2][०0][०-९0-9]{2})/.exec(br.text);
+        if (bm) { out.bsYear = bm[1]; out.dob_u = '1'; }
+    }
+    if (!out.bsMonth && out.bsYear) grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
+    /* back of the card prints the English date of birth too: use it when the Nepali one fails */
+    grab('adYear', /Y\s*e\s*a\s*r\s*[:.\s]*((?:19|20)[0-9]{2})/i);
+    grab('adMonth', /Month\s*[:.]?\s*\S{0,2}?\s*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/i);
+    if (!out.adYear) {
+        const ar = rows.find(r => /Birth|Dste|Dat[eo]/i.test(r.text) && /(?:19|20)[0-9]{2}/.test(r.text));
+        const am = ar && /((?:19|20)[0-9]{2})/.exec(ar.text);
+        if (am) out.adYear = am[1];
+    }
+    /* issue date: no label found, or OCR broke a digit, so still fill the best guess and mark it unclear */
+    if (!out.issueDate) {
+        for (const r of rows) {
+            if (/जन्म|साल|महिना|Birth|ना\.?\s*प्र/i.test(r.text)) continue;
+            const m = re(DATE).exec(r.text), y = m && +en(m[1].slice(0, 4));
+            if (m && y >= 2000 && y <= 2085) { out.issueDate = m[1].trim(); out.issueDate_u = '1'; break; }
+        }
+    }
+    if (out.issueDate) {
+        const m = re('^(' + D + '{4})\\s*([/\\-.।])\\s*(' + D + '{1,3})\\s*[/\\-.।]\\s*(' + D + '{1,3})$').exec(out.issueDate);
+        if (!m) out.issueDate_u = '1';
+        else {
+            const trim = x => { while (x.length > 2 && /^[0०]/.test(x)) x = x.slice(1); return x; };
+            const mo = trim(m[3]), dy = trim(m[4]), y = +en(m[1]);
+            const bad = mo.length > 2 || dy.length > 2 || +en(mo) < 1 || +en(mo) > 12 || +en(dy) < 1 || +en(dy) > 32 || y < 2000 || y > 2085;
+            if (mo !== m[3] || dy !== m[4] || bad) out.issueDate_u = '1';
+            if (!bad || mo !== m[3] || dy !== m[4]) out.issueDate = m[1] + m[2] + mo.padStart(2, '०') + m[2] + dy.padStart(2, '०');
+        }
+    }
     if (out.name) out.name = out.name.split(/ (?=\S*ड्ग|महिला|पुरुष)/)[0];
     return out;
 }
@@ -1083,14 +1123,27 @@ function fillFields(who, p, status) {
     const addr = [p.municipality, p.ward && 'वडा नं. ' + np(p.ward), p.district, p.province && p.province + ' प्रदेश'];
     const values = [p.name, ageFrom(p), p.father, p.province, p.district, p.municipality, np(p.ward || ''),
         p.district && p.municipality ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
+    /* Nepali and English birth years must agree (BS = AD + 56/57); if not, one was misread */
+    if (p.bsYear && p.adYear && Math.abs(+en(p.bsYear) - 57 - +p.adYear) > 1) p.dob_u = '1';
+    const unclear = [];
     let n = 0;
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
         if (!v || !DOTS(el.value)) return;
+        const bad = (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u);
         el.value = v; el.classList.add('auto-filled'); n++;
+        el.classList.toggle('unclear', !!bad);
+        if (bad) unclear.push(i === 10 ? 'जारी मिति' : 'उमेर / जन्म मिति');
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    status.textContent = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
+    let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
+    const dob = p.bsYear ? [p.bsYear, p.bsMonth, p.bsDay].filter(Boolean).map(np).join('-') : (p.adYear ? p.adYear + (p.adMonth ? ' ' + p.adMonth : '') + ' (AD)' : '');
+    if (dob) msg += ` पढिएको जन्म मिति: ${dob}।`;
+    const both = cizImages[who + 'f'] && cizImages[who + 'b'];
+    if (!dob && both) unclear.push('जन्म मिति (भरिएन)');
+    if (!p.issueDate && both) unclear.push('जारी मिति (भरिएन)');
+    if (unclear.length) msg += ` ⚠ ${unclear.join(', ')} — 🔍 ज़ूम गरी फोटोसँग जाँच्नुहोस्।`;
+    status.textContent = msg;
 }
 
 /* no key needed: text copied with Google Lens */
@@ -1235,15 +1288,41 @@ function anchorRows(annotation) {
 /* backup: tap a box, then tap words to put them in it */
 let pickTarget = null;
 document.addEventListener('focusin', e => { if (e.target.matches('.form-grid input[type=text]')) pickTarget = e.target; });
+const rowText = r => r.words.map(w => w.text).join(' ');
 function showWords(box, rows) {
     let panel = box.querySelector('.ciz-words');
     if (!panel) { panel = document.createElement('div'); panel.className = 'ciz-words'; box.append(panel); }
     panel.innerHTML = '<b>पढिएको पाठ: तलको कोठा थिचेर, यहाँका शब्द थिच्नुहोस्</b>';
+    /* zoom shortcuts to the details that are most often unclear */
+    const bar = document.createElement('div'); bar.className = 'ciz-zoombar';
+    const lbl = document.createElement('span'); lbl.textContent = '🔍 ज़ूम:'; bar.append(lbl);
+    [['📅 जन्म मिति', /जन्म\s*मि|महिना|गते/, 1], ['📅 जन्म मिति (AD)', /Date\s*of\s*Birth|Dste|Birth\s*\(?AD/i, 2],
+     ['📅 जारी मिति', /जारी\s*मि|^\s*मिति/, 1], ['🔢 ना.प्र.नं.', /ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं|Certificate\s*No/i, 2]].forEach(([name, re, span]) => {
+        const seen = new Set();
+        rows.forEach((r, i) => {
+            if (!r.file || seen.has(r.file) || !re.test(rowText(r))) return;
+            seen.add(r.file);
+            const b = document.createElement('button'); b.type = 'button';
+            b.textContent = name + (r.side ? ' · ' + r.side : '');
+            b.onclick = () => zoomRows(rows.slice(i, i + span).filter(x => x.file === r.file), name);
+            bar.append(b);
+        });
+    });
+    const whole = document.createElement('button'); whole.type = 'button'; whole.textContent = '🖼 पूरा फोटो';
+    whole.onclick = () => { const f = rows.find(r => r.file); if (f) openZoom({ src: URL.createObjectURL(f.file), title: 'पूरा फोटो', text: 'दुई औंलाले ठूलो/सानो, एक औंलाले सार्नुहोस्।' }); };
+    bar.append(whole);
+    panel.append(bar);
     rows.forEach(r => {
         const line = document.createElement('p');
+        if (r.file) {
+            const z = document.createElement('button'); z.type = 'button'; z.textContent = '🔍'; z.className = 'ciz-lens';
+            z.title = 'यो लाइन फोटोमा ज़ूम गर्नुहोस्'; z.onclick = () => zoomRows([r], 'यो लाइन');
+            line.append(z, ' ');
+        }
         r.words.forEach(w => {
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = w.text;
+            if (w.confidence > 0 && w.confidence < 80) b.className = 'unclear';
             b.onclick = () => {
                 if (!pickTarget) return;
                 pickTarget.value = DOTS(pickTarget.value) ? w.text : pickTarget.value + ' ' + w.text;
@@ -1260,13 +1339,51 @@ if (window.AndroidOCR) {
     const found = new WeakMap();   // photo -> what was read on it
     const read = file => new Promise(async (resolve, reject) => {
         const id = Math.floor(Math.random() * 1e9), previous = window.onOcr;
-        window.onOcr = (i, words, error) => {
-            if (i !== id) return previous(i, words, error);
+        window.onOcr = (i, words, error, angle) => {
+            if (i !== id) return previous(i, words, error, angle);
             window.onOcr = previous;
-            error ? reject(new Error(error)) : resolve({ pages: [{ blocks: [{ paragraphs: [{ words }] }] }] });
+            error ? reject(new Error(error)) : resolve({ angle: angle || 0, pages: [{ blocks: [{ paragraphs: [{ words }] }] }] });
         };
         AndroidOCR.recognize(id, await toJpeg(file));
     });
+    const readB64 = b64 => new Promise((resolve, reject) => {
+        const id = Math.floor(Math.random() * 1e9), previous = window.onOcr;
+        window.onOcr = (i, words, error, angle) => {
+            if (i !== id) return previous(i, words, error, angle);
+            window.onOcr = previous;
+            error ? reject(new Error(error)) : resolve({ angle: angle || 0, pages: [{ blocks: [{ paragraphs: [{ words }] }] }] });
+        };
+        AndroidOCR.recognize(id, b64);
+    });
+    const goodNum = v => /^[०-९0-9]{2}-[०-९0-9]{1,2}-[०-९0-9]{2}-[०-९0-9]{4,6}$/.test(v || '');
+    /* auto zoom: cut out each unclear/missing detail, enlarge it and read it again (2x, then 3.5x) */
+    async function autoZoom(f, rr, out) {
+        const jobs = [
+            ['issueDate', /जारी\s*मि|^\s*मिति/, () => !out.issueDate || out.issueDate_u],
+            ['dob', /जन्म\s*मि|महिना|गते/, () => !out.bsYear || out.dob_u],
+            ['num', /ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं/, () => !goodNum(out.num)],
+        ];
+        for (const [key, re, need] of jobs) {
+            if (!need()) continue;
+            const i = rr.findIndex(r => re.test(rowText(r)));
+            if (i < 0) continue;
+            const words = rr[i].words;
+            for (const mul of [1, 1.7]) {
+                if (!need()) break;
+                try {
+                    const url = await cropRegion(f, rr[i].angle, words, mul);
+                    const a = await readB64(url.split(',')[1]);
+                    const got = parseCitizenship(toRows(a));
+                    if (key === 'issueDate' && got.issueDate && (!got.issueDate_u || !out.issueDate)) {
+                        out.issueDate = got.issueDate; got.issueDate_u ? out.issueDate_u = '1' : delete out.issueDate_u;
+                    } else if (key === 'dob' && got.bsYear && (!got.dob_u || !out.bsYear)) {
+                        out.bsYear = got.bsYear; out.bsMonth = got.bsMonth || out.bsMonth; out.bsDay = got.bsDay || out.bsDay;
+                        got.dob_u ? out.dob_u = '1' : delete out.dob_u;
+                    } else if (key === 'num' && got.num && (goodNum(got.num) || !out.num)) out.num = got.num;
+                } catch (e) {}
+            }
+        }
+    }
     readWithVision = async files => {
         const out = {}, all = [];
         for (const f of files) {
@@ -1274,7 +1391,10 @@ if (window.AndroidOCR) {
             const a = found.get(f);
             [toRows(a), anchorRows(a)].forEach(rows =>
                 Object.entries(parseCitizenship(rows)).forEach(([k, v]) => out[k] ||= v));
-            all.push(...toRows(a));
+            const slot = Object.keys(cizImages).find(k => cizImages[k].file === f);
+            const side = slot ? (slot.endsWith('f') ? 'अगाडि' : 'पछाडि') : '';
+            const rr = toRows(a); rr.forEach(r => { r.file = f; r.angle = a.angle || 0; r.side = side; all.push(r); });
+            try { await autoZoom(f, rr, out); } catch (e) {}
         }
         const who = Object.keys(cizImages).find(k => cizImages[k].file === files[0])[0];
         showWords(document.querySelector(`.ciz-box input[onchange*="'${who}'"]`).closest('.ciz-box'), all);
@@ -1282,6 +1402,155 @@ if (window.AndroidOCR) {
     };
 }
 </script>
-<style>.ciz-words p { margin: 4px 0; text-indent: 0; } .ciz-words button { padding: 4px 8px; margin: 2px; }</style>
+<style>
+.ciz-words p { margin: 4px 0; text-indent: 0; flex: 1 1 100%; } .ciz-words button { padding: 4px 8px; margin: 2px; }
+.ciz-words button.unclear { background: #fed7aa; border: 1px solid #ea580c; }
+.ciz-words button.ciz-lens { background: #e0f2fe; border: 1px solid #0284c7; }
+.ciz-zoombar { align-items: center; gap: 6px !important; }
+.ciz-zoombar button { padding: 6px 10px !important; background: #e0f2fe; border: 1px solid #0284c7; border-radius: 6px; }
+.form-group input.auto-filled.unclear { background: #fed7aa; border-color: #ea580c; }
+.ciz-box img[src] { cursor: zoom-in; }
+.ciz-hint { display: block; margin-top: 4px; color: #0369a1; }
+.zoom-ov { position: fixed; inset: 0; z-index: 2147483000; background: rgba(0,0,0,.94); display: flex; flex-direction: column; color: #fff; font-size: 14px; }
+.zoom-ov[hidden] { display: none; }
+.zoom-top, .zoom-bot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #111827; }
+.zoom-top span { flex: 1; font-weight: 700; }
+.zoom-bot span { flex: 1; max-height: 4.5em; overflow: auto; }
+.zoom-ov button { padding: 8px 14px; font-size: 16px; border-radius: 6px; border: 1px solid #94a3b8; background: #1f2937; color: #fff; }
+.zoom-stage { flex: 1; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.zoom-stage img { position: absolute; left: 0; top: 0; max-width: none !important; max-height: none !important; transform-origin: 0 0; margin: 0 !important; -webkit-user-drag: none; pointer-events: none; }
+@media print { .zoom-ov { display: none !important; } }
+</style>
+<script>
+/* ─── Zoom: full photo, or just one unclear line/detail cut out of the photo and enlarged ─── */
+(function () {
+    let ov, stage, img, S = 1, TX = 0, TY = 0, FIT = 1, state = {}, showFull = false;
+
+    function build() {
+        if (ov) return;
+        ov = document.createElement('div'); ov.className = 'zoom-ov'; ov.hidden = true;
+        ov.innerHTML = '<div class="zoom-top"><span></span><button type="button" data-a="full">🖼 पूरा फोटो</button><button type="button" data-a="close">✕</button></div>'
+            + '<div class="zoom-stage"><img alt=""></div>'
+            + '<div class="zoom-bot"><span></span><button type="button" data-a="out">−</button><button type="button" data-a="in">＋</button><button type="button" data-a="fit">⟲</button></div>';
+        document.body.append(ov);
+        stage = ov.querySelector('.zoom-stage'); img = stage.querySelector('img');
+        ov.addEventListener('click', e => {
+            const a = e.target.closest('button')?.dataset.a; if (!a) return;
+            const r = stage.getBoundingClientRect();
+            if (a === 'close') close();
+            else if (a === 'in') zoomAt(r.left + r.width / 2, r.top + r.height / 2, S * 1.6);
+            else if (a === 'out') zoomAt(r.left + r.width / 2, r.top + r.height / 2, S / 1.6);
+            else if (a === 'fit') fit();
+            else if (a === 'full') toggleFull();
+        });
+        const pts = new Map(); let lastD = 0, lastC = null, tapAt = 0, moved = 0;
+        const centre = () => { const v = [...pts.values()]; return { x: v.reduce((s, q) => s + q.x, 0) / v.length, y: v.reduce((s, q) => s + q.y, 0) / v.length }; };
+        const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+        stage.addEventListener('pointerdown', e => {
+            stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            lastC = centre(); lastD = pts.size > 1 ? dist() : 0; if (pts.size === 1) moved = 0;
+        });
+        stage.addEventListener('pointermove', e => {
+            if (!pts.has(e.pointerId)) return;
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            const c = centre(); moved += Math.abs(c.x - lastC.x) + Math.abs(c.y - lastC.y);
+            TX += c.x - lastC.x; TY += c.y - lastC.y; lastC = c;
+            if (pts.size > 1) { const d = dist(); if (lastD) zoomAt(c.x, c.y, S * d / lastD); lastD = d; } else apply();
+        });
+        const up = e => {
+            if (!pts.has(e.pointerId)) return;
+            pts.delete(e.pointerId); lastC = pts.size ? centre() : null; lastD = 0;
+            if (!pts.size && moved < 8) {                       /* double tap: zoom in / back out */
+                const now = Date.now();
+                if (now - tapAt < 320) { S > FIT * 1.5 ? fit() : zoomAt(e.clientX, e.clientY, Math.max(S * 3, FIT * 3)); tapAt = 0; }
+                else tapAt = now;
+            }
+        };
+        stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+        stage.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, S * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
+        img.addEventListener('load', fit);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && !ov.hidden) close(); });
+    }
+    function apply() { img.style.transform = `translate(${TX}px,${TY}px) scale(${S})`; }
+    function fit() {
+        const sw = stage.clientWidth, sh = stage.clientHeight, nw = img.naturalWidth || 1, nh = img.naturalHeight || 1;
+        FIT = S = Math.min(sw / nw, sh / nh);
+        TX = (sw - nw * S) / 2; TY = (sh - nh * S) / 2; apply();
+    }
+    function zoomAt(cx, cy, ns) {
+        ns = Math.min(Math.max(ns, FIT * 0.8), Math.max(FIT * 12, 8));
+        const r = stage.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
+        TX = px - (px - TX) * ns / S; TY = py - (py - TY) * ns / S; S = ns; apply();
+    }
+    function close() { ov.hidden = true; img.removeAttribute('src'); }
+    async function toggleFull() {
+        if (!state.full) return;
+        showFull = !showFull;
+        ov.querySelector('[data-a=full]').textContent = showFull ? '✂ यो भाग' : '🖼 पूरा फोटो';
+        img.src = showFull ? await state.full() : state.src;
+    }
+    window.openZoom = function (o) {
+        build(); state = o; showFull = false;
+        ov.querySelector('.zoom-top span').textContent = o.title || '';
+        ov.querySelector('.zoom-bot span').textContent = o.text || '';
+        const fb = ov.querySelector('[data-a=full]'); fb.textContent = '🖼 पूरा फोटो'; fb.style.display = o.full ? '' : 'none';
+        ov.hidden = false; img.src = o.src;
+    };
+
+    /* the photo as the reader saw it (same size, same turn), so word boxes line up */
+    const uprightCache = new WeakMap();
+    async function upright(file, angle) {
+        const hit = uprightCache.get(file); if (hit && hit.angle === angle) return hit.c;
+        const bmp = await createImageBitmap(file), k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k;
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        let out = c;
+        if (angle) {
+            const w = c.width, h = c.height, r = document.createElement('canvas'), x = r.getContext('2d');
+            if (angle === 180) { r.width = w; r.height = h; x.translate(w, h); x.rotate(Math.PI); }
+            else if (angle === 90) { r.width = h; r.height = w; x.translate(h, 0); x.rotate(Math.PI / 2); }
+            else { r.width = h; r.height = w; x.translate(0, w); x.rotate(-Math.PI / 2); }
+            x.drawImage(c, 0, 0); out = r;
+        }
+        uprightCache.set(file, { angle, c: out });
+        return out;
+    }
+    async function cropRegion(file, angle, words, mul) {
+        const c = await upright(file, angle);
+        if (!words) return c.toDataURL('image/jpeg', 0.92);
+        const pts = words.flatMap(w => w.v), hs = words.map(w => w.h || 0), h = (hs.reduce((a, b) => a + b, 0) / hs.length) || 20;
+        const px = Math.max(30, h * 1.2), py = Math.max(20, h * 0.9);
+        const x0 = Math.max(0, Math.min(...pts.map(q => q.x)) - px), x1 = Math.min(c.width, Math.max(...pts.map(q => q.x)) + px);
+        const y0 = Math.max(0, Math.min(...pts.map(q => q.y)) - py), y1 = Math.min(c.height, Math.max(...pts.map(q => q.y)) + py);
+        const w = Math.max(1, x1 - x0), ht = Math.max(1, y1 - y0);
+        const k = Math.min(6, Math.max(1.5, 1500 / w) * (mul || 1), 2400 / ht, 2400 / w);
+        const o = document.createElement('canvas'); o.width = Math.round(w * k); o.height = Math.round(ht * k);
+        const x = o.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+        x.drawImage(c, x0, y0, w, ht, 0, 0, o.width, o.height);
+        return o.toDataURL('image/jpeg', 0.95);
+    }
+    window.cropRegion = cropRegion;
+    window.zoomRows = async function (group, title) {
+        group = group.filter(r => r && r.file); if (!group.length) return;
+        const r0 = group[0], words = group.flatMap(r => r.words), text = 'पढिएको: ' + group.map(rowText).join('  ⏎  ');
+        try {
+            openZoom({ src: await cropRegion(r0.file, r0.angle, words), full: () => cropRegion(r0.file, r0.angle, null), title: title + (r0.side ? ' · ' + r0.side : ''), text });
+        } catch (e) { openZoom({ src: URL.createObjectURL(r0.file), title, text }); }
+    };
+
+    /* tap a photo preview to enlarge it (instead of re-opening the file picker) */
+    document.addEventListener('click', e => {
+        const im = e.target.closest && e.target.closest('.ciz-box img');
+        if (!im || !im.getAttribute('src')) return;
+        e.preventDefault(); e.stopPropagation();
+        openZoom({ src: im.src, title: 'नागरिकता फोटो', text: 'दुई औंलाले ठूलो/सानो, एक औंलाले सार्नुहोस्, दुई पटक थिचेर ज़ूम।' });
+    }, true);
+    document.querySelectorAll('.ciz-box').forEach(box => {
+        if (!box.querySelector('input[type=file]')) return;
+        const h = document.createElement('small'); h.className = 'ciz-hint'; h.textContent = '🔍 फोटोमा थिचेर ज़ूम गर्नुहोस्';
+        box.querySelector('div').after(h);
+    });
+})();
+</script>
 </body>
 </html>
