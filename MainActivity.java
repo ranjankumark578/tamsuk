@@ -62,8 +62,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void recognize(int id, String base64) {
             byte[] b = Base64.decode(base64, Base64.DEFAULT);
             Bitmap bmp = BitmapFactory.decodeByteArray(b, 0, b.length);
-            if (bmp == null) reply(id, null, "photo");
-            else turn(id, bmp, 0, null, 0);
+            if (bmp == null) reply(id, null, "photo", 0);
+            else turn(id, bmp, 0, null, 0, 0);
         }
         @JavascriptInterface public void print(String title) {
             runOnUiThread(() -> ((PrintManager) getSystemService(PRINT_SERVICE)).print(
@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
     }
 
     /* try each angle and keep the one with the most confident Nepali letters */
-    private void turn(int id, Bitmap bmp, int i, JSONArray best, double bestScore) {
+    private void turn(int id, Bitmap bmp, int i, JSONArray best, double bestScore, int bestAngle) {
         int[] angles = {0, 90, 270, 180};
         reader.process(InputImage.fromBitmap(bmp, angles[i])).addOnSuccessListener(text -> {
             JSONArray words = new JSONArray();
@@ -94,18 +94,19 @@ public class MainActivity extends Activity {
                             words.put(new JSONObject().put("confidence", e.getConfidence()).put("symbols", symbols)
                                     .put("boundingBox", new JSONObject().put("vertices", v)));
                         }
-            } catch (JSONException ex) { reply(id, null, ex.getMessage()); return; }
+            } catch (JSONException ex) { reply(id, null, ex.getMessage(), 0); return; }
             boolean better = best == null || score > bestScore;
             JSONArray keep = better ? words : best;
             double top = better ? score : bestScore;
-            if (i < angles.length - 1 && top < 60) turn(id, bmp, i + 1, keep, top);
-            else reply(id, keep, null);
-        }).addOnFailureListener(e -> reply(id, null, e.getMessage()));
+            int turned = better ? angles[i] : bestAngle;
+            if (i < angles.length - 1 && top < 60) turn(id, bmp, i + 1, keep, top, turned);
+            else reply(id, keep, null, turned);
+        }).addOnFailureListener(e -> reply(id, null, e.getMessage(), 0));
     }
 
-    private void reply(int id, JSONArray words, String error) {
+    private void reply(int id, JSONArray words, String error, int angle) {
         String js = "onOcr(" + id + "," + (words == null ? "null" : words.toString()) + ","
-                + (error == null ? "null" : JSONObject.quote(error)) + ")";
+                + (error == null ? "null" : JSONObject.quote(error)) + "," + angle + ")";
         runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 }
