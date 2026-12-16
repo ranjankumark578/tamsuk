@@ -959,6 +959,117 @@ function ageFrom(p, now = new Date()) {
     return age >= 16 && age <= 110 ? np(String(age)) : '';
 }
 
+/* ─── Any citizenship: fix district spelling, derive province, compare repeated address ─── */
+const DISTRICTS = {
+ 'कोशी': 'ताप्लेजुङ:Taplejung पाँचथर:Panchthar इलाम:Ilam झापा:Jhapa मोरङ:Morang सुनसरी:Sunsari धनकुटा:Dhankuta तेह्रथुम:Terhathum संखुवासभा:Sankhuwasabha भोजपुर:Bhojpur सोलुखुम्बु:Solukhumbu ओखलढुंगा:Okhaldhunga खोटाङ:Khotang उदयपुर:Udayapur',
+ 'मधेश': 'सप्तरी:Saptari सिराहा:Siraha धनुषा:Dhanusha महोत्तरी:Mahottari सर्लाही:Sarlahi रौतहट:Rautahat बारा:Bara पर्सा:Parsa',
+ 'बागमती': 'सिन्धुली:Sindhuli रामेछाप:Ramechhap दोलखा:Dolakha सिन्धुपाल्चोक:Sindhupalchok काभ्रेपलाञ्चोक:Kavrepalanchok ललितपुर:Lalitpur भक्तपुर:Bhaktapur काठमाडौं:Kathmandu नुवाकोट:Nuwakot रसुवा:Rasuwa धादिङ:Dhading मकवानपुर:Makwanpur चितवन:Chitwan',
+ 'गण्डकी': 'गोरखा:Gorkha लमजुङ:Lamjung तनहुँ:Tanahun स्याङ्जा:Syangja कास्की:Kaski मनाङ:Manang मुस्ताङ:Mustang म्याग्दी:Myagdi पर्वत:Parbat बागलुङ:Baglung नवलपुर:Nawalpur',
+ 'लुम्बिनी': 'गुल्मी:Gulmi पाल्पा:Palpa रुपन्देही:Rupandehi कपिलवस्तु:Kapilvastu अर्घाखाँची:Arghakhanchi प्यूठान:Pyuthan रोल्पा:Rolpa दाङ:Dang बाँके:Banke बर्दिया:Bardiya परासी:Parasi',
+ 'कर्णाली': 'डोल्पा:Dolpa मुगु:Mugu हुम्ला:Humla जुम्ला:Jumla कालिकोट:Kalikot दैलेख:Dailekh जाजरकोट:Jajarkot सल्यान:Salyan सुर्खेत:Surkhet',
+ 'सुदूरपश्चिम': 'बाजुरा:Bajura बझाङ:Bajhang अछाम:Achham डोटी:Doti कैलाली:Kailali कञ्चनपुर:Kanchanpur डडेल्धुरा:Dadeldhura बैतडी:Baitadi दार्चुला:Darchula'
+};
+/* common reading slips: व/ब, भ/म, long/short vowels, nasal marks */
+const plain = s => (s || '').replace(/[ंँ़]/g, '').replace(/व/g, 'ब').replace(/भ/g, 'म').replace(/ी/g, 'ि').replace(/ू/g, 'ु').replace(/ो$/, 'ा');
+function distance(a, b) {
+    let row = [...Array(b.length + 1).keys()];
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+        row = next;
+    }
+    return row[b.length];
+}
+const DLIST = Object.entries(DISTRICTS).flatMap(([province, list]) => list.split(' ').map(x => { const [name, english] = x.split(':'); return { name, english, province }; }));
+function findDistrict(v) {
+    if (!v) return null;
+    if (/^[A-Za-z]/.test(v)) return DLIST.find(d => d.english.toLowerCase() === v.toLowerCase()) || null;
+    /* split districts: the province cannot be known without East/West */
+    if (/^(नवलपरासी|रुकुम)/.test(v)) return { name: v, province: '' };
+    const k = plain(v), exact = DLIST.find(d => plain(d.name) === k);
+    if (exact) return exact;
+    const near = DLIST.filter(d => distance(plain(d.name), k) <= (k.length > 5 ? 2 : k.length > 3 ? 1 : 0));
+    return near.length === 1 ? near[0] : null;
+}
+
+function completeDetails(read) {
+    const p = { ...read }, doubt = {};
+    /* district: permanent address first, English side confirms it, birth place only as a last resort */
+    const nep = findDistrict(p.district), eng = findDistrict(p.enDistrict), born = findDistrict(p.bDistrict);
+    const d = eng || nep || born;
+    if (d) {
+        p.district = d.name;
+        if (d.province) p.province = d.province;
+        if ((eng && nep && eng.name !== nep.name) || (!eng && !nep)) doubt[3] = doubt[4] = 1;
+    }
+    const iss = findDistrict(p.issueDist);
+    if (iss) p.issueDist = iss.name;
+
+    const wards = [p.ward, p.enWard, p.fWard].filter(Boolean).map(w => +en(w));
+    if (p.bWard) wards.push(+en(p.bWard));
+    if (wards.length) {
+        const count = w => wards.filter(x => x === w).length;
+        const best = wards.reduce((a, b) => count(b) > count(a) ? b : a);
+        if (wards.some(w => w !== best)) doubt[6] = doubt[7] = 1;
+        p.ward = String(best);
+    }
+
+    const all = [p.municipality, p.bMunicipality, p.fMunicipality].filter(Boolean);
+    if (all.length) {
+        const same = all.filter(m => distance(plain(m), plain(all[0])) <= 3);
+        const count = m => same.filter(x => x === m).length;
+        const best = same.reduce((a, b) => count(b) > count(a) ? b : a);
+        if (same.some(m => m !== best) || !p.municipality) doubt[5] = doubt[7] = 1;
+        p.municipality = best;
+    }
+
+    if (!p.father && p.spouse) { p.father = p.spouse; doubt[2] = 1; }
+    /* the reader sometimes drops the first letter of a surname: borrow it from the holder's own surname */
+    if (p.father && p.name) {
+        const own = p.name.split(' ').pop();
+        p.father = p.father.split(' ').map(w => {
+            if (!/^[\u093E-\u094C]/.test(w)) return w;
+            doubt[2] = 1;
+            return own.slice(0, 1) + w;
+        }).join(' ');
+    }
+    p.doubt = doubt;
+    return p;
+}
+
+/* ─── Today's Bikram Sambat date for the तमसुक ─── */
+const BS_YEARS = [ /* [AD date of 1 Baisakh, year, month lengths] */
+    [Date.UTC(2026, 3, 14), 2083, [31,31,32,31,31,31,30,29,30,29,30,30]],
+    [Date.UTC(2027, 3, 14), 2084, [31,31,32,31,31,30,30,30,29,30,30,30]]
+];
+function bsToday(now = new Date()) {
+    const t = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    for (const [start, year, months] of BS_YEARS) {
+        let day = Math.round((t - start) / 864e5);
+        if (day < 0) continue;
+        for (let m = 0; m < 12; m++) {
+            if (day < months[m]) return { year: np(String(year)), month: np(String(m + 1).padStart(2, '0')), day: np(String(day + 1).padStart(2, '0')), weekday: np(String(now.getDay() + 1)) };
+            day -= months[m];
+        }
+    }
+    return null;
+}
+function fillDates() {
+    const d = bsToday();
+    if (!d) return;
+    [['in_year', d.year], ['in_month', d.month], ['in_day', d.day], ['in_count', d.weekday]].forEach(([id, v]) => {
+        const el = document.getElementById(id);
+        if (!el || !DOTS(el.value)) return;
+        el.value = v; el.classList.add('auto-filled');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+if (document.getElementById) {
+    fillDates();
+    const erase = window.clearRecords;
+    if (erase) window.clearRecords = () => { erase(); fillDates(); };
+}
+
 /* ─── Reading: Google Cloud Vision, Nepali text only ─── */
 var MIN_CONF = 65;
 const KEY_STORE = 'tamsuk_vision_key';
@@ -1040,22 +1151,39 @@ function parseCitizenship(lines) {
     const re = s => new RegExp(s);
     const NAME = '(' + W + '(?: ' + W + '){0,3}?)(?=\\s*(?:लिङ|ठेगाना|नागरिकता|ना\\.|जन्म|स्थायी|[^\\u0900-\\u097F\\s]|$))';
     const DATE = '(' + D + '{4}\\s*[/\\-.।]\\s*' + D + '{1,3}\\s*[/\\-.।]\\s*' + D + '{1,3})';
-    const start = rows.findIndex(r => /स्थायी\s*बास/.test(r.text));
+    const start = rows.findIndex(r => /स्था.?ी\s*(?:बास|वास|ठेगाना)|(?:बास|वास)\s*स्थान/.test(r.text));
     const perm = start < 0 ? [] : rows.slice(start, start + 3).filter(r => !/जन्म\s*मिति/.test(r.text));
 
-    grab('num', /^[\s|]*ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं[\s:ः.\-]*([0-9०-९]\S{3,}(?: [0-9०-९][0-9०-९\/\-]*)?)/);
+    grab('num', /^[\s|]*[नर]ा?\.?\s*प्र\.?\s*(?:प\.?\s*)?नं[\s:ः.\-]*([0-9०-९]\S{3,}(?: [0-9०-९][0-9०-९\/\-]*)?)/);
     grab('name', re('नाम\\s*,?\\s*थर' + S + NAME), rows.filter(r => /^\s*नाम/.test(r.text) && !/अधिकारी|दर्जा/.test(r.text)));
-    grab('father', re('(?:बाबु|बुबा)(?:को)?\\s*नाम\\s*,?\\s*थर' + S + NAME));
+    grab('father', re('(?:[बव]ा[बव][ुू]?|बुबा)(?:को)?\\s*नाम\\s*,?\\s*थर' + S + NAME));
+    grab('spouse', re('पत्नीको\\s*नाम\\s*,?\\s*थर' + S + NAME));
     grab('province', re('प्रदेश' + S + '(' + W + ')'), perm);
     grab('district', re('जिल्ला' + S + '(' + W + ')'), perm);
-    grab('municipality', /(?:[नम]\s*[.\-]?\s*पा|गा\s*[.\-]?\s*पा|वि\s*\.?\s*स|पालिका)[\s.:ः\-\/]*(?:उ\.?म\.?न\.?पा[\s.:]*)?([\u0900-\u0963\u0971-\u097F]+(?: (?!वडा)[\u0900-\u0963\u0971-\u097F]+)?)/, perm);
+    grab('municipality', /(?:[नम]\s*[.\-]?\s*पा|गा\s*[.\-]?\s*पा|वि\s*\.?\s*स|पालिका)[\s.:ः\-\/]*(?:उ\.?म\.?न\.?पा[\s.:]*)?([\u0900-\u0963\u0971-\u097F]+(?: (?!वड)[\u0900-\u0963\u0971-\u097F]+)?)/, perm);
     grab('ward', re('वडा\\s*नं' + S + '(' + D + '{1,2})'), perm);
+    /* the address is printed several times on the card: read every copy so they can be compared */
+    const MUN = /(?:[नम]\s*[.\-]?\s*पा|गा\s*[.\-]?\s*(?:पा|वि\s*\.?\s*स)|पालिका)[\s.:ः\-\/]*([\u0900-\u0963\u0971-\u097F]{3,})/;
+    const WARD = /(?:वड.?ा\s*नं|पा\s*\.?\s*-)[\s.:ः\-–]*([0-9०-९]{1,2})(?![0-9०-९])/;
+    const bAt = rows.findIndex(r => /ज.{1,3}\s*स्थान/.test(r.text));
+    const birth = bAt < 0 ? [] : rows.slice(bAt, start > bAt ? start : bAt + 2);
+    grab('bDistrict', re('जिल्ला' + S + '(' + W + ')'), birth);
+    grab('bMunicipality', MUN, birth);
+    grab('bWard', WARD, birth);
+    const fAt = rows.findIndex(r => /[बव]ा[बव][ुू]?.{0,3}\s*नाम|बुबा/.test(r.text));
+    const fadr = fAt < 0 ? [] : rows.slice(fAt + 1, fAt + 3).filter(r => !/आमा|पति/.test(r.text));
+    grab('fMunicipality', /([\u0900-\u0963\u0971-\u097F]{4,})[\s.]*(?:[नम]\s*\.?\s*पा|गा\s*\.?\s*पा)/, fadr);
+    grab('fWard', WARD, fadr);
+    /* English side: the last match belongs to the permanent address */
+    const back = [...rows].reverse();
+    grab('enDistrict', /District\s*[:.]?\s*([A-Za-z]{3,}(?: (?:East|West))?)/i, back);
+    grab('enWard', /Ward\s*No\s*[.:]*\s*([0-9]{1,2})(?![0-9])/i, back);
     grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*' + S + '(' + W + ')'));
     grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?मिति' + S + DATE));
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
     grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
-    grab('bsDay', re('गते' + S + '(' + D + '{1,2})'));
+    grab('bsDay', re('[गश]ते' + S + '(' + D + '{1,2})'));
     /* birth year is often misread around its label, so look wider before giving up */
     grab('bsYear', re('(?:साल|जन्म\\s*मिति)[^0-9०-९]{0,14}([२2][०0]' + D + '{2})'));
     if (!out.bsYear) {
@@ -1125,6 +1253,7 @@ async function readWithVision(files, key) {
 }
 
 function fillFields(who, p, status) {
+    p = completeDetails(p);
     const g = who === 'g';
     const id = k => g ? 'in_g_' + k : 'in_' + (k === 'age' ? 'borrower_age' : k);
     const nameId = g ? 'in_guarantor_name' : 'in_borrower_name';
@@ -1139,10 +1268,10 @@ function fillFields(who, p, status) {
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
         if (!v || !DOTS(el.value)) return;
-        const bad = (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u);
+        const bad = (p.doubt || {})[i] || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u);
         el.value = v; el.classList.add('auto-filled'); n++;
         el.classList.toggle('unclear', !!bad);
-        if (bad) unclear.push(i === 10 ? 'जारी मिति' : i === 8 ? 'नागरिकता नं.' : 'उमेर / जन्म मिति');
+        if (bad) unclear.push(['नाम','उमेर / जन्म मिति','बुबा/पतिको नाम','प्रदेश','जिल्ला','पालिका','वडा','स्थायी ठेगाना','नागरिकता नं.','जारी जिल्ला','जारी मिति'][i]);
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
