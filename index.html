@@ -208,6 +208,22 @@
         #ciz-page img { max-width: 100%; max-height: 235px; }
         .ciz-box textarea { width: 100%; margin-top: 8px; padding: 8px; }
         .ciz-box button { padding: 8px 16px; }
+
+        /* ── Phone screen ── */
+        @media screen and (max-width: 600px) {
+            .control-panel { padding: 14px 12px 20px; }
+            .app-header { margin-bottom: 10px; }
+            .form-group input { min-height: 44px; font-size: 16px; }
+            .ciz-box input[type=password], .ciz-box input[type=file] { width: 100%; max-width: 100%; }
+            .ciz-box div label { flex-basis: 100%; min-width: 0; }
+            .ciz-box > button, .ciz-box textarea { width: 100%; margin-top: 8px; }
+            .ciz-box p { text-indent: 0; text-align: left; margin: 8px 0 0; }
+            .ciz-words button { min-height: 40px; }
+            .btn-container { flex-direction: column; gap: 10px; }
+            .action-btn { width: 100%; padding: 14px 8px; }
+            .history-row { flex-wrap: wrap; }
+            .preview-area { padding: 12px 6px; gap: 12px; }
+        }
     </style>
 </head>
 <body>
@@ -940,6 +956,7 @@
 </script>
 <script>
 var cizImages = {};
+var cizClears = 0;
 const DOTS = v => /^[.\s]*$/.test(v);
 const np = s => s.replace(/[0-9]/g, d => '०१२३४५६७८९'[d]);
 const en = s => s.replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d));
@@ -1067,7 +1084,11 @@ function fillDates() {
 if (document.getElementById) {
     fillDates();
     const erase = window.clearRecords;
-    if (erase) window.clearRecords = () => { erase(); fillDates(); };
+    if (erase) window.clearRecords = () => {
+        const before = cizClears;
+        erase();
+        if (before !== cizClears) fillDates();   // unchanged when "Cancel" was pressed
+    };
 }
 
 /* ─── Reading: Google Cloud Vision, Nepali text only ─── */
@@ -1282,6 +1303,11 @@ function fillFields(who, p, status) {
     if (!p.issueDate && both) unclear.push('जारी मिति (हातले भर्नुहोस्)');
     if (unclear.length) msg += ` ⚠ ${unclear.join(', ')} — फोटोसँग जाँच्नुहोस्।`;
     status.textContent = msg;
+    const needed = ids.map((id, i) => i).filter(i => {
+        const el = document.getElementById(ids[i]);
+        return DOTS(el.value) || el.classList.contains('unclear');
+    });
+    if (status.closest) trimWords(status.closest('.ciz-box'), needed);
 }
 
 /* no key needed: text copied with Google Lens */
@@ -1359,10 +1385,20 @@ function renderCopies() {
 }
 
 function clearCitizenship() {
+    cizClears++;
+    Object.values(cizImages).forEach(c => URL.revokeObjectURL(c.url));
+    /* stop any scan still running, so it cannot fill the form again */
+    document.querySelectorAll('.ciz-box').forEach(b => b.run = (b.run || 0) + 1);
+    document.querySelectorAll('.unclear').forEach(e => e.classList.remove('unclear'));
+    document.querySelectorAll('[class*="out_"]').forEach(e => e.textContent = '');
+    document.querySelectorAll('#history-panel').forEach(e => { e.textContent = ''; e.hidden = true; });
+    pickTarget = null;
+    if (window.AndroidOCR && AndroidOCR.clearShots) AndroidOCR.clearShots();
     cizImages = {};
     document.querySelectorAll('.ciz-box input[type=file], .ciz-box textarea').forEach(i => i.value = '');
     document.querySelectorAll('.ciz-box img').forEach(i => i.removeAttribute('src'));
     document.querySelectorAll('.ciz-status').forEach(s => s.textContent = '');
+    document.querySelectorAll('.ciz-words, .ciz-toggle').forEach(e => e.remove());
     document.querySelectorAll('.auto-filled').forEach(i => i.classList.remove('auto-filled'));
     renderCopies();
 }
@@ -1427,6 +1463,53 @@ function anchorRows(annotation) {
 let pickTarget = null;
 document.addEventListener('focusin', e => { if (e.target.matches('.form-grid input[type=text]')) pickTarget = e.target; });
 const rowText = r => r.words.map(w => w.text).join(' ');
+
+/* printed line that holds each field, by its position in the fill order */
+const FIELD_LINES = [
+    /नाम\s*,?\s*थर|Full|Name/i,                 // name
+    /जन्.{0,3}\s*मि|महिना|[गश]ते|Birth|Year/i,   // age
+    /[बव]ा[बव]|बुबा|पत्नी/,                      // father / husband
+    /स्था.?ी|बास|जिल्ला|District/i,              // province
+    /स्था.?ी|बास|जिल्ला|District/i,              // district
+    /[नम]\s*\.?\s*पा|गा\s*\.?\s*पा|पालिका|Municipality/i,
+    /वड|Ward/i,
+    /स्था.?ी|बास|[नम]\s*\.?\s*पा|पालिका|Municipality|Ward/i,
+    /प्र\.?\s*नं|Certificate|[0-9०-९]{2}-[0-9०-९]{1,2}-[0-9०-९]{2}/i,
+    /प्रशासन|कार्या/,                            // issuing district
+    /जारी|मिति\s*[:ः]?\s*[२2]/                   // issue date
+];
+/* words that are only printed labels, never a value to fill */
+const LABEL_WORD = /^([:ः.,।\-"']+|नाम|थर[.:]?|नामथर:?|लिङ.*|लिड.*|जन्.{0,3}|स्थान:?|स्था.?ी|बासस्थान.?|ठेगाना:?|जिल्ला:?|न\.?पा\.*:?|वड.?ा|नं\.*:?|साल\.?|महिना:?|[गश]ते:?|मिति[,:]?|[बव]ा[बव]ुको|ना\.?|प्र\.?नं\.?:?|Full|Name\.?:?|District:?|Municipality:?|Ward|Permanent|Address:?|Date|of|Birth|XXX)$/i;
+
+function wordsToggle(box, panel) {
+    let btn = box.querySelector('.ciz-toggle');
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'ciz-toggle';
+        panel.before(btn);
+    }
+    const set = hide => { panel.hidden = hide; btn.textContent = hide ? '👁 पढिएको भाग देखाउनुहोस्' : '🙈 पढिएको भाग लुकाउनुहोस्'; };
+    btn.onclick = () => set(!panel.hidden);
+    set(true);
+}
+
+/* keep only the lines and words for fields that are still empty or orange */
+function trimWords(box, needed) {
+    const panel = box.querySelector('.ciz-words');
+    if (!panel) return;
+    const lines = [...panel.querySelectorAll('p')];
+    lines.forEach(line => {
+        const text = [...line.querySelectorAll('button')].map(b => b.textContent).join(' ');
+        line.hidden = !needed.some(i => FIELD_LINES[i].test(text));
+        line.querySelectorAll('button').forEach(b => b.hidden = LABEL_WORD.test(b.textContent));
+    });
+    /* labels misread so badly that nothing matched: show everything rather than nothing */
+    if (needed.length && lines.every(l => l.hidden))
+        lines.forEach(l => { l.hidden = false; l.querySelectorAll('button').forEach(b => b.hidden = false); });
+    panel.querySelector('b').textContent = needed.length
+        ? 'भर्न/जाँच्न बाँकी: कोठा थिचेर, यहाँका शब्द थिच्नुहोस्'
+        : 'सबै विवरण भरियो, बाँकी केही छैन।';
+}
 function showWords(box, rows) {
     let panel = box.querySelector('.ciz-words');
     if (!panel) { panel = document.createElement('div'); panel.className = 'ciz-words'; box.append(panel); }
@@ -1446,6 +1529,7 @@ function showWords(box, rows) {
         });
         panel.append(line);
     });
+    wordsToggle(box, panel);
 }
 
 if (window.AndroidOCR) {
@@ -1525,7 +1609,7 @@ if (window.AndroidOCR) {
         return '';
     };
     readWithVision = async files => {
-        const out = {}, all = [];
+        const out = {}, all = [], mine = cizClears;
         for (const f of files) {
             if (!found.has(f)) found.set(f, await read(f));
             const a = found.get(f);
@@ -1538,6 +1622,7 @@ if (window.AndroidOCR) {
             const ln = latinNum(rr); if (ln && !out.numEn) out.numEn = ln;
         }
         if (out.numEn && out.num !== out.numEn) { out.num = out.numEn; out.num_u = '1'; }
+        if (mine !== cizClears) return {};
         const who = Object.keys(cizImages).find(k => cizImages[k].file === files[0])[0];
         showWords(document.querySelector(`.ciz-box input[onchange*="'${who}'"]`).closest('.ciz-box'), all);
         return out;
@@ -1545,6 +1630,8 @@ if (window.AndroidOCR) {
 }
 </script>
 <style>
+.ciz-words[hidden], .ciz-words p[hidden], .ciz-words button[hidden] { display: none !important; }
+.ciz-toggle { padding: 8px 12px; margin: 6px 0; }
 .ciz-words p { margin: 4px 0; text-indent: 0; flex: 1 1 100%; } .ciz-words button { padding: 4px 8px; margin: 2px; }
 .ciz-words button.unclear { background: #fed7aa; border: 1px solid #ea580c; }
 .form-group input.auto-filled.unclear { background: #fed7aa; border-color: #ea580c; }
