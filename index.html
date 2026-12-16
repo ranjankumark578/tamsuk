@@ -1019,8 +1019,20 @@ function completeDetails(read) {
         if (d.province) p.province = d.province;
         if ((eng && nep && eng.name !== nep.name) || (!eng && !nep)) doubt[3] = doubt[4] = 1;
     }
+    if (p.enNum) {
+        const clean = p.enNum.replace(/\s/g, '');
+        if (p.num && en(p.num) !== clean) doubt[8] = 1;
+        p.num = clean;
+    }
+    /* व and ब look alike to the reader: the English spelling settles it */
+    if (p.municipality && /^B/i.test(p.enMunicipality || '') && p.municipality[0] === 'व') p.municipality = 'ब' + p.municipality.slice(1);
+    if (!p.father && p.fatherGuess) {
+        const guess = p.fatherGuess.replace(/\s+\S?ना$/, '').trim();
+        if (guess && guess !== p.name) { p.father = guess; doubt[2] = 1; }
+    }
     const iss = findDistrict(p.issueDist);
     if (iss) p.issueDist = iss.name;
+    else delete p.issueDist;
 
     const wards = [p.ward, p.enWard, p.fWard].filter(Boolean).map(w => +en(w));
     if (p.bWard) wards.push(+en(p.bWard));
@@ -1199,8 +1211,17 @@ function parseCitizenship(lines) {
     const back = [...rows].reverse();
     grab('enDistrict', /District\s*[:.]?\s*([A-Za-z]{3,}(?: (?:East|West))?)/i, back);
     grab('enWard', /Ward\s*No\s*[.:]*\s*([0-9]{1,2})(?![0-9])/i, back);
-    grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*' + S + '(' + W + ')'));
-    grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?मिति' + S + DATE));
+    /* older cards: number like 331044/22903; the English side prints it most cleanly */
+    grab('enNum', /Certificate\s*No\.?\s*[:.,\-]*\s*([0-9]{2,6}(?:\s?[-\/]\s?[0-9]{1,6}){1,3})/i);
+    grab('num', /^.{0,4}प्र\.?\s*नं[\s:ः.,\-]*([0-9०-९]{2,6}(?:[-\/][0-9०-९]{1,6}){1,3})/, rows.filter(r => !/आमा|पति|बाबु|ठेगाना/.test(r.text)));
+    grab('enMunicipality', /(?:VDC|V\.D\.C\.?|Municipality)\s*[:.]?\s*([A-Za-z]{3,})/i, back);
+    /* father line with a badly read label: "...थर: <name>" that is neither the holder, mother nor spouse */
+    if (!out.father) {
+        const r = rows.filter(r => !/आमा|पति|पत्नी|अधिकारी|दर्जा|नाम\s*थर.{0,3}(?:लिङ|$)|^\s*नाम|लिङ/.test(r.text));
+        grab('fatherGuess', re('[थय]र\\s*[:ः.]+\\s*(' + W + '(?: ' + W + '){0,3})'), r);
+    }
+    grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*?[\\s:ः\\-–.,]+(' + W + ')'));
+    grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?(?:मिति)?[\\s:ः;.,\\-]*' + DATE));
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
     grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
@@ -1475,7 +1496,7 @@ const FIELD_LINES = [
     /वड|Ward/i,
     /स्था.?ी|बास|[नम]\s*\.?\s*पा|पालिका|Municipality|Ward/i,
     /प्र\.?\s*नं|Certificate|[0-9०-९]{2}-[0-9०-९]{1,2}-[0-9०-९]{2}/i,
-    /प्रशासन|कार्या/,                            // issuing district
+    /प्रशासन|कार्या|जिल्ला/,                     // issuing district
     /जारी|मिति\s*[:ः]?\s*[२2]/                   // issue date
 ];
 /* words that are only printed labels, never a value to fill */
@@ -1493,21 +1514,23 @@ function wordsToggle(box, panel) {
     set(true);
 }
 
-/* keep only the lines and words for fields that are still empty or orange */
+/* footer, law line and thumb prints never hold a value */
+const NOISE = /फेला|पार्नु|बुझा|ऐन|औंठा|छाप|Government|Goverament/i;
+const FIELD_NAMES = ['नाम', 'उमेर', 'बुबा/पति', 'प्रदेश', 'जिल्ला', 'पालिका', 'वडा', 'स्थायी ठेगाना', 'नागरिकता नं.', 'जारी जिल्ला', 'जारी मिति'];
+
+/* show the lines for fields that are still empty or orange; if any of them has no matching line, show all text */
 function trimWords(box, needed) {
     const panel = box.querySelector('.ciz-words');
     if (!panel) return;
     const lines = [...panel.querySelectorAll('p')];
-    lines.forEach(line => {
-        const text = [...line.querySelectorAll('button')].map(b => b.textContent).join(' ');
-        line.hidden = !needed.some(i => FIELD_LINES[i].test(text));
-        line.querySelectorAll('button').forEach(b => b.hidden = LABEL_WORD.test(b.textContent));
+    const texts = lines.map(line => [...line.querySelectorAll('button')].map(b => b.textContent).join(' '));
+    const lost = needed.some(i => !texts.some(t => !NOISE.test(t) && FIELD_LINES[i].test(t)));
+    lines.forEach((line, n) => {
+        line.hidden = !needed.length || NOISE.test(texts[n]) || !(lost || needed.some(i => FIELD_LINES[i].test(texts[n])));
+        line.querySelectorAll('button').forEach(b => b.hidden = !lost && LABEL_WORD.test(b.textContent));
     });
-    /* labels misread so badly that nothing matched: show everything rather than nothing */
-    if (needed.length && lines.every(l => l.hidden))
-        lines.forEach(l => { l.hidden = false; l.querySelectorAll('button').forEach(b => b.hidden = false); });
     panel.querySelector('b').textContent = needed.length
-        ? 'भर्न/जाँच्न बाँकी: कोठा थिचेर, यहाँका शब्द थिच्नुहोस्'
+        ? 'भर्न/जाँच्न बाँकी: ' + needed.map(i => FIELD_NAMES[i]).join(', ') + '। कोठा थिचेर, यहाँका शब्द थिच्नुहोस्'
         : 'सबै विवरण भरियो, बाँकी केही छैन।';
 }
 function showWords(box, rows) {
@@ -1553,7 +1576,7 @@ if (window.AndroidOCR) {
         };
         AndroidOCR.recognize(id, b64);
     });
-    const goodNum = v => /^[०-९0-9]{2}-[०-९0-9]{1,2}-[०-९0-9]{2}-[०-९0-9]{4,6}$/.test(v || '');
+    const goodNum = v => /^(?:[०-९0-9]{2}-[०-९0-9]{1,2}-[०-९0-9]{2}-[०-९0-9]{4,6}|[०-९0-9]{2,6}\/[०-९0-9]{2,6})$/.test(v || '');
     const dateLike = t => !/जन्म|साल|महिना|Birth|Year|Month|Certificate|ना\.?\s*प्र/i.test(t) && /[२2][०0oO][०-९0-9]{2}\s*[^\s०-९0-9a-zA-Z]{1,2}\s*[०-९0-9]/.test(t);
     const merge = (out, got, key) => {
         if (key === 'issueDate' && got.issueDate && (!got.issueDate_u || !out.issueDate)) {
@@ -1599,6 +1622,24 @@ if (window.AndroidOCR) {
             }
         }
     }
+    /* still missing something: read enlarged halves of the photo with several kinds of clean-up */
+    async function deepRead(f, angle, out, side) {
+        const front = side !== 'पछाडि', backSide = side !== 'अगाडि';
+        const missing = () => (front && !(out.name && (out.father || out.spouse) && out.num && out.issueDist && out.district && out.municipality && out.ward && out.bsYear))
+            || (backSide && !(out.issueDate && (out.num || out.enNum) && (out.adYear || out.bsYear)));
+        if (!missing()) return;
+        const bmp = await createImageBitmap(f), k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        const turned = angle === 90 || angle === 270;
+        const W = (turned ? bmp.height : bmp.width) * k, H = (turned ? bmp.width : bmp.height) * k;
+        const part = (top, bottom) => [{ h: 1, v: [{ x: 0, y: H * top }, { x: W, y: H * top }, { x: W, y: H * bottom }, { x: 0, y: H * bottom }] }];
+        for (const [region, mul, enh] of [[null, 1.6, 3], [null, 1.6, 4], [part(0, 0.55), 1.3, 1], [part(0.45, 1), 1.3, 1], [part(0, 0.55), 1.6, 3], [part(0.45, 1), 1.6, 4]]) {
+            if (!missing()) break;
+            try {
+                const url = await cropRegion(f, angle, region, mul, enh);
+                Object.entries(parseCitizenship(toRows(await readB64(url.split(',')[1])))).forEach(([key, v]) => { out[key] ||= v; });
+            } catch (e) {}
+        }
+    }
     /* the back prints the number in clean English digits: use it to confirm / repair the Nepali-digit number */
     const latinNum = rr => {
         for (let i = 0; i < rr.length; i++) {
@@ -1619,6 +1660,7 @@ if (window.AndroidOCR) {
             const side = slot ? (slot.endsWith('f') ? 'अगाडि' : 'पछाडि') : '';
             const rr = toRows(a); rr.forEach(r => { r.file = f; r.angle = a.angle || 0; r.side = side; all.push(r); });
             try { await autoZoom(f, rr, out, side); } catch (e) {}
+            try { await deepRead(f, a.angle || 0, out, side); } catch (e) {}
             const ln = latinNum(rr); if (ln && !out.numEn) out.numEn = ln;
         }
         if (out.numEn && out.num !== out.numEn) { out.num = out.numEn; out.num_u = '1'; }
@@ -1659,13 +1701,24 @@ if (window.AndroidOCR) {
     }
     function enhanceCanvas(o, level) {
         const x = o.getContext('2d'), im = x.getImageData(0, 0, o.width, o.height), d = im.data, n = o.width * o.height, g = new Uint8Array(n), hist = new Array(256).fill(0);
-        for (let i = 0; i < n; i++) { g[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; hist[g[i]]++; }
+        for (let i = 0; i < n; i++) { g[i] = level === 3 ? d[i * 4 + 1] : (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; hist[g[i]]++; }
         let lo = 0, hi = 255, c = 0;
         while (lo < 255 && (c += hist[lo]) < n * 0.02) lo++;
         c = 0; while (hi > 0 && (c += hist[hi]) < n * 0.01) hi--;
         const span = Math.max(40, hi - lo);
         for (let i = 0; i < n; i++) g[i] = Math.max(0, Math.min(255, ((g[i] - lo) * 255 / span) | 0));
-        if (level >= 2) {                               /* Otsu: pure black text on white, drops faint background print */
+        if (level === 4) {                              /* compare each dot with its surroundings: shadows, faded print */
+            const W = o.width, H = o.height, sum = new Float64Array((W + 1) * (H + 1)), R = Math.max(12, Math.round(W / 60));
+            for (let y = 0; y < H; y++) for (let X = 0, run = 0; X < W; X++) { run += g[y * W + X]; sum[(y + 1) * (W + 1) + X + 1] = sum[y * (W + 1) + X + 1] + run; }
+            const out = new Uint8Array(n);
+            for (let y = 0; y < H; y++) for (let X = 0; X < W; X++) {
+                const a = Math.max(0, X - R), b = Math.min(W, X + R + 1), t = Math.max(0, y - R), u = Math.min(H, y + R + 1);
+                const mean = (sum[u * (W + 1) + b] - sum[t * (W + 1) + b] - sum[u * (W + 1) + a] + sum[t * (W + 1) + a]) / ((b - a) * (u - t));
+                out[y * W + X] = g[y * W + X] < mean * 0.88 ? 0 : 255;
+            }
+            g.set(out);
+        }
+        if (level === 2) {                              /* Otsu: pure black text on white, drops faint background print */
             let sum = 0, h2 = new Array(256).fill(0); for (let i = 0; i < n; i++) h2[g[i]]++;
             for (let t = 0; t < 256; t++) sum += t * h2[t];
             let wB = 0, sB = 0, best = 0, th = 128;
@@ -1700,6 +1753,51 @@ if (window.AndroidOCR) {
     }
     window.cropRegion = cropRegion;
 })();
+</script>
+<script>
+/* PC / browser: read the photo with Tesseract (free, no key). A saved Cloud Vision key is still used first. */
+if (!window.AndroidOCR) {
+    const savedKey = getKey, cloudRead = readWithVision;
+    getKey = () => savedKey() || 'pc';
+    let engine;
+    const loadEngine = () => engine ||= (async () => {
+        if (!window.Tesseract) await new Promise((resolve, reject) => {
+            const tag = document.createElement('script');
+            tag.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+            tag.onload = resolve;
+            tag.onerror = () => reject(new Error('पहिलो पटक इन्टरनेट चाहिन्छ।'));
+            document.head.append(tag);
+        });
+        return Tesseract.createWorker(['nep', 'eng']);
+    })().catch(e => { engine = null; throw e; });
+    const asAnnotation = data => ({ pages: [{ blocks: [{ paragraphs: [{ words: (data.words || []).filter(w => w.text.trim()).map(w => {
+        const { x0, y0, x1, y1 } = w.bbox;
+        return { confidence: w.confidence / 100, symbols: [...w.text].map(text => ({ text })),
+            boundingBox: { vertices: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }] } };
+    }) }] }] }] });
+    readWithVision = async (files, key) => {
+        if (key !== 'pc') return cloudRead(files, key);
+        MIN_CONF = 0;
+        const mine = cizClears, out = {}, all = [];
+        const worker = await loadEngine();
+        for (const f of files) {
+            const side = cizImages[Object.keys(cizImages).find(k => cizImages[k].file === f)];
+            if (!side) continue;
+            /* as it is, then enlarged with more contrast, then shadow clean-up */
+            for (const [i, enh] of [0, 1, 4].entries()) {
+                const image = enh ? await cropRegion(f, 0, null, 1.6, enh) : 'data:image/jpeg;base64,' + await toJpeg(f);
+                const found = asAnnotation((await worker.recognize(image)).data);
+                const rows = toRows(found);
+                if (!i) all.push(...rows);
+                [rows, anchorRows(found)].forEach(r => Object.entries(parseCitizenship(r)).forEach(([k, v]) => out[k] ||= v));
+            }
+        }
+        if (mine !== cizClears || !files.length) return {};
+        const who = Object.keys(cizImages).find(k => cizImages[k].file === files[0])[0];
+        showWords(document.querySelector(`.ciz-box input[onchange*="'${who}'"]`).closest('.ciz-box'), all);
+        return out;
+    };
+}
 </script>
 </body>
 </html>
