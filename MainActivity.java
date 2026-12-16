@@ -26,8 +26,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         reader = TextRecognition.getClient(new DevanagariTextRecognizerOptions.Builder().build());
         web = new WebView(this);
-        web.setFitsSystemWindows(true);
-        web.getSettings().setJavaScriptEnabled(true);
+                web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.addJavascriptInterface(new Bridge(), "AndroidOCR");
         web.setWebChromeClient(new WebChromeClient() {
@@ -45,7 +44,12 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        setContentView(web);
+        /* keep the page clear of the status and navigation bars (Android 15 draws behind them) */
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(Color.rgb(15, 23, 42));
+        root.addView(web);
+        setContentView(root);
         web.loadUrl("file:///android_asset/index.html");
     }
 
@@ -64,6 +68,10 @@ public class MainActivity extends Activity {
             Bitmap bmp = BitmapFactory.decodeByteArray(b, 0, b.length);
             if (bmp == null) reply(id, null, "photo", 0);
             else turn(id, bmp, 0, null, 0, 0);
+        }
+        @JavascriptInterface public void clearShots() {
+            File[] files = getCacheDir().listFiles();
+            if (files != null) for (File f : files) if (f.getName().startsWith("shot")) f.delete();
         }
         @JavascriptInterface public void print(String title) {
             runOnUiThread(() -> ((PrintManager) getSystemService(PRINT_SERVICE)).print(
