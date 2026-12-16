@@ -1018,6 +1018,9 @@ function parseCitizenship(lines) {
             text += w.text;
             for (let i = 0; i < w.text.length; i++) conf.push(/[\u0900-\u097F0-9]/.test(w.text[i]) ? w.confidence : 100);
         });
+        const keep = [...text].map(c => !/[\u200b-\u200d\ufeff]/.test(c));
+        conf = conf.filter((_, i) => keep[i] ?? true);
+        text = [...text].filter((_, i) => keep[i]).join('').replace(/[\u2010-\u2015\u2212]/g, '-');
         return { text, conf };
     });
     function grab(key, re, list = rows) {
@@ -1036,18 +1039,19 @@ function parseCitizenship(lines) {
     const start = rows.findIndex(r => /स्थायी\s*बास/.test(r.text));
     const perm = start < 0 ? [] : rows.slice(start, start + 3).filter(r => !/जन्म\s*मिति/.test(r.text));
 
-    grab('num', re('^[\\s|]*ना\\.?\\s*प्र\\.?\\s*(?:प\\.?\\s*)?नं' + S + '(' + D + '(?:[0-9०-९/\\- ]{2,})' + D + ')'));
+    grab('num', /^[\s|]*ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं[\s:ः.\-]*([0-9०-९]\S{3,}(?: [0-9०-९][0-9०-९\/\-]*)?)/);
     grab('name', re('नाम\\s*,?\\s*थर' + S + NAME), rows.filter(r => /^\s*नाम/.test(r.text) && !/अधिकारी|दर्जा/.test(r.text)));
     grab('father', re('(?:बाबु|बुबा)(?:को)?\\s*नाम\\s*,?\\s*थर' + S + NAME));
     grab('province', re('प्रदेश' + S + '(' + W + ')'), perm);
     grab('district', re('जिल्ला' + S + '(' + W + ')'), perm);
-    grab('municipality', re('(?:न\\.\\s*पा|गा\\.\\s*पा|गा\\.\\s*वि\\.\\s*स|पालिका)(?:[./\\s]*(?:उ\\.?\\s*म\\.?\\s*)?न\\.?\\s*पा)?' + S + '(' + W + '(?: (?!वडा)' + W + ')?)'), perm);
+    grab('municipality', /(?:[नम]\s*[.\-]?\s*पा|गा\s*[.\-]?\s*पा|वि\s*\.?\s*स|पालिका)[\s.:ः\-\/]*(?:उ\.?म\.?न\.?पा[\s.:]*)?([\u0900-\u0963\u0971-\u097F]+(?: (?!वडा)[\u0900-\u0963\u0971-\u097F]+)?)/, perm);
     grab('ward', re('वडा\\s*नं' + S + '(' + D + '{1,2})'), perm);
-    grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्यालय' + S + '(' + W + ')'));
+    grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*' + S + '(' + W + ')'));
     grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?मिति' + S + DATE));
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
     grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
+    if (out.name) out.name = out.name.split(/ (?=\S*ड्ग|महिला|पुरुष)/)[0];
     return out;
 }
 
@@ -1252,7 +1256,7 @@ function showWords(box, rows) {
 }
 
 if (window.AndroidOCR) {
-    MIN_CONF = 40;
+    MIN_CONF = 0;
     const found = new WeakMap();   // photo -> what was read on it
     const read = file => new Promise(async (resolve, reject) => {
         const id = Math.floor(Math.random() * 1e9), previous = window.onOcr;
