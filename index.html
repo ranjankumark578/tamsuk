@@ -963,12 +963,12 @@ const en = s => s.replace(/[०-९]/g, d => '०१२३४५६७८९'.in
 
 function ageFrom(p, now = new Date()) {
     let age;
-    if (p.bsYear) {
+    if (p.bsYear && p.bsMonth) {
         const m = now.getMonth() + 1, d = now.getDate();
         const bsYear = now.getFullYear() + (m > 4 || (m === 4 && d >= 14) ? 57 : 56);
         const bsMonth = ((m + (d >= 16 ? 9 : 8) - 1) % 12) + 1;
         age = bsYear - en(p.bsYear) - (p.bsMonth && +en(p.bsMonth) > bsMonth ? 1 : 0);
-    } else if (p.adYear) {
+    } else if (p.adYear && p.adMonth) {
         age = now.getFullYear() - +p.adYear;
         const mi = p.adMonth ? ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'].indexOf(p.adMonth.toUpperCase()) : -1;
         if (mi > now.getMonth()) age--;
@@ -999,69 +999,51 @@ function distance(a, b) {
 }
 const DLIST = Object.entries(DISTRICTS).flatMap(([province, list]) => list.split(' ').map(x => { const [name, english] = x.split(':'); return { name, english, province }; }));
 function findDistrict(v) {
+    if (/^(जिल्ला|जिल्‍ला|District)$/i.test(v || '')) return null;   // the label itself is close to जुम्ला
     if (!v) return null;
     if (/^[A-Za-z]/.test(v)) return DLIST.find(d => d.english.toLowerCase() === v.toLowerCase()) || null;
     /* split districts: the province cannot be known without East/West */
     if (/^(नवलपरासी|रुकुम)/.test(v)) return { name: v, province: '' };
     const k = plain(v), exact = DLIST.find(d => plain(d.name) === k);
     if (exact) return exact;
-    const near = DLIST.filter(d => distance(plain(d.name), k) <= (k.length > 5 ? 2 : k.length > 3 ? 1 : 0));
-    return near.length === 1 ? near[0] : null;
+    return null;
 }
 
 function completeDetails(read) {
     const p = { ...read }, doubt = {};
     /* district: permanent address first, English side confirms it, birth place only as a last resort */
-    const nep = findDistrict(p.district), eng = findDistrict(p.enDistrict), born = findDistrict(p.bDistrict);
-    const d = eng || nep || born;
+    const nep = findDistrict(p.district), eng = findDistrict(p.enDistrict);
+    delete p.district; delete p.province;
+    const d = eng || nep;
     if (d) {
         p.district = d.name;
         if (d.province) p.province = d.province;
-        if ((eng && nep && eng.name !== nep.name) || (!eng && !nep)) doubt[3] = doubt[4] = 1;
+        if (eng && nep && eng.name !== nep.name) doubt[3] = doubt[4] = doubt[7] = 1;
     }
     if (p.enNum) {
         const clean = p.enNum.replace(/\s/g, '');
-        if (p.num && en(p.num) !== clean) doubt[8] = 1;
+        if (p.num && en(p.num) !== clean) doubt[8] = 1;   // the two sides disagree
         p.num = clean;
     }
     /* व and ब look alike to the reader: the English spelling settles it */
     if (p.municipality && /^B/i.test(p.enMunicipality || '') && p.municipality[0] === 'व') p.municipality = 'ब' + p.municipality.slice(1);
-    if (!p.father && p.fatherGuess) {
-        const guess = p.fatherGuess.replace(/\s+\S?ना$/, '').trim();
-        if (guess && guess !== p.name) { p.father = guess; doubt[2] = 1; }
-    }
     const iss = findDistrict(p.issueDist);
     if (iss) p.issueDist = iss.name;
     else delete p.issueDist;
 
-    const wards = [p.ward, p.enWard, p.fWard].filter(Boolean).map(w => +en(w));
-    if (p.bWard) wards.push(+en(p.bWard));
+    const wards = [p.ward, p.enWard].filter(Boolean).map(w => +en(w));
     if (wards.length) {
-        const count = w => wards.filter(x => x === w).length;
-        const best = wards.reduce((a, b) => count(b) > count(a) ? b : a);
-        if (wards.some(w => w !== best)) doubt[6] = doubt[7] = 1;
-        p.ward = String(best);
+        if (wards.some(w => w !== wards[0])) doubt[6] = doubt[7] = 1;
+        p.ward = String(wards[0]);
     }
 
-    const all = [p.municipality, p.bMunicipality, p.fMunicipality].filter(Boolean);
-    if (all.length) {
-        const same = all.filter(m => distance(plain(m), plain(all[0])) <= 3);
-        const count = m => same.filter(x => x === m).length;
-        const best = same.reduce((a, b) => count(b) > count(a) ? b : a);
-        if (same.some(m => m !== best) || !p.municipality) doubt[5] = doubt[7] = 1;
-        p.municipality = best;
-    }
+    if (p.municipality) p.municipality = p.municipality.split(' ').filter((w, i) => !i || !DLIST.some(x => plain(x.name) === plain(w))).join(' ');
 
-    if (!p.father && p.spouse) { p.father = p.spouse; doubt[2] = 1; }
-    /* the reader sometimes drops the first letter of a surname: borrow it from the holder's own surname */
-    if (p.father && p.name) {
-        const own = p.name.split(' ').pop();
-        p.father = p.father.split(' ').map(w => {
-            if (!/^[\u093E-\u094C]/.test(w)) return w;
-            doubt[2] = 1;
-            return own.slice(0, 1) + w;
-        }).join(' ');
-    }
+    /* another copy on the card spells it differently, or a word is visibly broken: leave it empty */
+    const copies = [p.bMunicipality, p.fMunicipality].filter(Boolean);
+    if (p.municipality && copies.some(m => m !== p.municipality && distance(plain(m), plain(p.municipality)) <= 3)) doubt[5] = doubt[7] = 1;
+    if (/(^| )[\u093E-\u094D]/.test(p.father || '')) doubt[2] = 1;
+    if (/(^| )[\u093E-\u094D]/.test(p.name || '')) doubt[0] = 1;
     p.doubt = doubt;
     return p;
 }
@@ -1215,50 +1197,16 @@ function parseCitizenship(lines) {
     grab('enNum', /Certificate\s*No\.?\s*[:.,\-]*\s*([0-9]{2,6}(?:\s?[-\/]\s?[0-9]{1,6}){1,3})/i);
     grab('num', /^.{0,4}प्र\.?\s*नं[\s:ः.,\-]*([0-9०-९]{2,6}(?:[-\/][0-9०-९]{1,6}){1,3})/, rows.filter(r => !/आमा|पति|बाबु|ठेगाना/.test(r.text)));
     grab('enMunicipality', /(?:VDC|V\.D\.C\.?|Municipality)\s*[:.]?\s*([A-Za-z]{3,})/i, back);
-    /* father line with a badly read label: "...थर: <name>" that is neither the holder, mother nor spouse */
-    if (!out.father) {
-        const r = rows.filter(r => !/आमा|पति|पत्नी|अधिकारी|दर्जा|नाम\s*थर.{0,3}(?:लिङ|$)|^\s*नाम|लिङ/.test(r.text));
-        grab('fatherGuess', re('[थय]र\\s*[:ः.]+\\s*(' + W + '(?: ' + W + '){0,3})'), r);
-    }
     grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*?[\\s:ः\\-–.,]+(' + W + ')'));
     grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?(?:मिति)?[\\s:ः;.,\\-]*' + DATE));
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
     grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
     grab('bsDay', re('[गश]ते' + S + '(' + D + '{1,2})'));
-    /* birth year is often misread around its label, so look wider before giving up */
-    grab('bsYear', re('(?:साल|जन्म\\s*मिति)[^0-9०-९]{0,14}([२2][०0]' + D + '{2})'));
-    if (!out.bsYear) {
-        const br = rows.find(r => /जन्म\s*मि|महिना|गते/.test(r.text) && /[२2][०0][०-९0-9]{2}/.test(r.text));
-        const bm = br && /([२2][०0][०-९0-9]{2})/.exec(br.text);
-        if (bm) { out.bsYear = bm[1]; out.dob_u = '1'; }
-    }
     if (!out.bsMonth && out.bsYear) grab('bsMonth', re('महिना' + S + '(' + D + '{1,2})'));
     /* back of the card prints the English date of birth too: use it when the Nepali one fails */
     grab('adYear', /Y\s*e\s*a\s*r\s*[:.\s]*((?:19|20)[0-9]{2})/i);
     grab('adMonth', /Month\s*[:.]?\s*\S{0,2}?\s*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)/i);
-    if (!out.adYear) {
-        const ar = rows.find(r => /Birth|Dste|Dat[eo]/i.test(r.text) && /(?:19|20)[0-9]{2}/.test(r.text));
-        const am = ar && /((?:19|20)[0-9]{2})/.exec(ar.text);
-        if (am) out.adYear = am[1];
-    }
-    /* issue date: no label found, or OCR broke a digit, so still fill the best guess and mark it unclear */
-    if (!out.issueDate) {
-        for (const r of rows) {
-            if (/जन्म|साल|महिना|Birth|ना\.?\s*प्र/i.test(r.text)) continue;
-            const m = re(DATE).exec(r.text), y = m && +en(m[1].slice(0, 4));
-            if (m && y >= 2000 && y <= 2085) { out.issueDate = m[1].trim(); out.issueDate_u = '1'; break; }
-        }
-    }
-    if (!out.issueDate) {
-        /* digits only: ignore the dash shape and look-alike letters the reader may have used */
-        const ascii = t => t.replace(/[०-९]/g, d => '०१२३४५६७८९'.indexOf(d)).replace(/[oOο॰]/g, '0').replace(/[lI|]/g, '1');
-        for (const r of rows) {
-            if (/जन्म|साल|महिना|Birth|Year|Month|Certificate|ना\.?\s*प्र/i.test(r.text)) continue;
-            const m = /(20[0-9]{2})\s*\D{1,2}\s*([0-9]{1,3})\s*\D{1,2}\s*([0-9]{1,3})/.exec(ascii(r.text));
-            if (m && +m[1] <= 2085) { out.issueDate = np(m[1] + '-' + m[2] + '-' + m[3]); out.issueDate_u = '1'; break; }
-        }
-    }
     if (out.issueDate) {
         const m = re('^(' + D + '{4})\\s*([/\\-.।])\\s*(' + D + '{1,3})\\s*[/\\-.।]\\s*(' + D + '{1,3})$').exec(out.issueDate);
         if (!m) out.issueDate_u = '1';
@@ -1302,18 +1250,16 @@ function fillFields(who, p, status) {
     const ids = [nameId, id('age'), ...['father_name','province','district','municipality','ward','perm_address','citizen_num','citizen_dist','citizen_date'].map(id)];
     const addr = [p.municipality, p.ward && 'वडा नं. ' + np(p.ward), p.district, p.province && p.province + ' प्रदेश'];
     const values = [p.name, ageFrom(p), p.father, p.province, p.district, p.municipality, np(p.ward || ''),
-        p.district && p.municipality ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
+        p.district && p.municipality && p.ward && !(p.doubt || {})[5] && !(p.doubt || {})[6] ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
     /* Nepali and English birth years must agree (BS = AD + 56/57); if not, one was misread */
     if (p.bsYear && p.adYear && Math.abs(+en(p.bsYear) - 57 - +p.adYear) > 1) p.dob_u = '1';
     const unclear = [];
     let n = 0;
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
-        if (!v || !DOTS(el.value)) return;
         const bad = (p.doubt || {})[i] || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u);
+        if (!v || bad || !DOTS(el.value)) { if (bad && DOTS(el.value)) unclear.push(FIELD_NAMES[i]); return; }
         el.value = v; el.classList.add('auto-filled'); n++;
-        el.classList.toggle('unclear', !!bad);
-        if (bad) unclear.push(['नाम','उमेर / जन्म मिति','बुबा/पतिको नाम','प्रदेश','जिल्ला','पालिका','वडा','स्थायी ठेगाना','नागरिकता नं.','जारी जिल्ला','जारी मिति'][i]);
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
@@ -1328,7 +1274,7 @@ function fillFields(who, p, status) {
         const el = document.getElementById(ids[i]);
         return DOTS(el.value) || el.classList.contains('unclear');
     });
-    if (status.closest) trimWords(status.closest('.ciz-box'), needed);
+    if (status.closest) trimWords(status.closest('.ciz-box'), needed, ids);
 }
 
 /* no key needed: text copied with Google Lens */
@@ -1518,20 +1464,52 @@ function wordsToggle(box, panel) {
 const NOISE = /फेला|पार्नु|बुझा|ऐन|औंठा|छाप|Government|Goverament/i;
 const FIELD_NAMES = ['नाम', 'उमेर', 'बुबा/पति', 'प्रदेश', 'जिल्ला', 'पालिका', 'वडा', 'स्थायी ठेगाना', 'नागरिकता नं.', 'जारी जिल्ला', 'जारी मिति'];
 
-/* show the lines for fields that are still empty or orange; if any of them has no matching line, show all text */
-function trimWords(box, needed) {
+/* only the words that could go into each field that is still empty or orange */
+function choicesFor(i, lines) {
+    const number = /^[०-९0-9]{2,6}(?:[-\/][०-९0-9]{1,6}){1,3}$/, date = /^[:]?[२2][०0][०-९0-9]{2}[-\/.।][०-९0-9]{1,2}[-\/.।][०-९0-9]{1,2}$/;
+    const words = list => list.flatMap(l => l.split(' '));
+    const near = words(lines.filter(t => FIELD_LINES[i].test(t))).filter(w => !LABEL_WORD.test(w));
+    const nameLike = w => /^[\u0900-\u0963\u0971-\u097F]{2,}$/.test(w) && !/प्र|नं|थर|यर|नाम|लिङ|ठेगान|जिल्ला|वड|पुरुष|महिला|आमा|पति|पत्नी/.test(w);
+    let out = [];
+    if (i === 0 || i === 2) out = near.map(w => w.replace(/^.*[:ः]/, '')).filter(nameLike);
+    else if (i === 1) out = words(lines).filter(w => /^[२2][०0][०-९0-9]{2}$|^(19|20)\d\d$/.test(w));
+    else if (i === 3 || i === 4 || i === 9) out = words(lines).map(w => findDistrict(w.replace(/[,.:।]/g, ''))).filter(Boolean).map(d => i === 3 ? d.province : d.name);
+    else if (i === 5) out = near.filter(w => nameLike(w) && !findDistrict(w));
+    else if (i === 6) out = near.map(w => w.replace(/^.*[-:.]/, '')).filter(w => /^[०-९0-9]{1,2}$/.test(w));
+    else if (i === 8) out = words(lines).map(w => w.replace(/^[:]|[,.]$/g, '')).filter(w => number.test(w) && !date.test(w));
+    else if (i === 10) out = words(lines).filter(w => date.test(w)).map(w => w.replace(/^:/, ''));
+    return [...new Set(out.filter(Boolean))].slice(0, 8);
+}
+
+function trimWords(box, needed, ids) {
     const panel = box.querySelector('.ciz-words');
     if (!panel) return;
-    const lines = [...panel.querySelectorAll('p')];
-    const texts = lines.map(line => [...line.querySelectorAll('button')].map(b => b.textContent).join(' '));
-    const lost = needed.some(i => !texts.some(t => !NOISE.test(t) && FIELD_LINES[i].test(t)));
-    lines.forEach((line, n) => {
-        line.hidden = !needed.length || NOISE.test(texts[n]) || !(lost || needed.some(i => FIELD_LINES[i].test(texts[n])));
-        line.querySelectorAll('button').forEach(b => b.hidden = !lost && LABEL_WORD.test(b.textContent));
+    const lines = [...panel.querySelectorAll('p')].map(line => { line.hidden = true; return [...line.querySelectorAll('button')].map(b => b.textContent).join(' '); })
+        .filter(t => !NOISE.test(t));
+    panel.querySelectorAll('.ciz-need').forEach(e => e.remove());
+    let count = 0;
+    needed.forEach(i => {
+        if (i === 7) return;                     // the full address is built from the fields below
+        const el = document.getElementById(ids[i]), empty = DOTS(el.value);
+        const list = choicesFor(i, lines).filter(v => v !== el.value);
+        const group = document.createElement('p'), label = document.createElement('strong');
+        group.className = 'ciz-need';
+        label.textContent = FIELD_NAMES[i] + (empty ? '' : ' (जाँच्नुहोस्: ' + el.value + ')') + ': ';
+        group.append(label);
+        list.forEach(v => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.textContent = v;
+            b.onclick = () => {
+                el.value = i === 1 ? ageFrom(v.length && +en(v) > 2040 ? { bsYear: v } : { adYear: en(v) }) : v;
+                el.classList.add('auto-filled'); el.classList.remove('unclear');
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            };
+            group.append(b, ' ');
+        });
+        if (!list.length) group.append(empty ? 'पढिएन — फोटो हेरेर भर्नुहोस्।' : 'फोटोसँग भिडाउनुहोस्।');
+        panel.append(group); count++;
     });
-    panel.querySelector('b').textContent = needed.length
-        ? 'भर्न/जाँच्न बाँकी: ' + needed.map(i => FIELD_NAMES[i]).join(', ') + '। कोठा थिचेर, यहाँका शब्द थिच्नुहोस्'
-        : 'सबै विवरण भरियो, बाँकी केही छैन।';
+    panel.querySelector('b').textContent = count ? 'भर्न/जाँच्न बाँकी मात्र:' : 'सबै विवरण भरियो, बाँकी केही छैन।';
 }
 function showWords(box, rows) {
     let panel = box.querySelector('.ciz-words');
@@ -1556,7 +1534,7 @@ function showWords(box, rows) {
 }
 
 if (window.AndroidOCR) {
-    MIN_CONF = 0;
+    MIN_CONF = 50;
     const found = new WeakMap();   // photo -> what was read on it
     const read = file => new Promise(async (resolve, reject) => {
         const id = Math.floor(Math.random() * 1e9), previous = window.onOcr;
@@ -1777,7 +1755,7 @@ if (!window.AndroidOCR) {
     }) }] }] }] });
     readWithVision = async (files, key) => {
         if (key !== 'pc') return cloudRead(files, key);
-        MIN_CONF = 0;
+        MIN_CONF = 50;
         const mine = cizClears, out = {}, all = [];
         const worker = await loadEngine();
         for (const f of files) {
