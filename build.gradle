@@ -1,0 +1,16 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.7.3' }
+}
+apply plugin: 'com.android.application'
+repositories { google(); mavenCentral() }
+android {
+    namespace 'com.shreeram.tamsuk'
+    compileSdk 35
+    defaultConfig { applicationId 'com.shreeram.tamsuk'; minSdk 24; targetSdk 35; versionCode 1; versionName '1.0' }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'com.google.mlkit:text-recognition-devanagari:16.0.1'
+}
