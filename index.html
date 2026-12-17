@@ -241,6 +241,8 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         .ciz-box img { max-width: 100%; max-height: 140px; margin-top: 6px; }
         .ciz-box img:not([src]) { display: none; }
         .form-group input.auto-filled { background: #fef9c3; border-color: #ca8a04; }
+        .form-group input.dup { background: #fee2e2 !important; border: 2px solid #dc2626 !important; }
+        #dup-name-error { color: #dc2626; font-weight: 600; margin-top: 6px; }
         #ciz-page figure { margin: 0 0 8px; text-align: center; font-size: 14px; }
         #ciz-page img { max-width: 100%; max-height: 235px; }
         .ciz-box textarea { width: 100%; margin-top: 8px; padding: 8px; }
@@ -838,6 +840,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
     };
 
     function generateTamsuk() {
+        if (nameClash(true)) return false;
         keepPreview = false;
         saveHistory();
         for (const [inputId, outputClass] of Object.entries(FIELD_MAP)) {
@@ -878,7 +881,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
 
     /* Save as PDF through the browser: text and boxes stay real */
     function printTamsuk() {
-        generateTamsuk();
+        if (generateTamsuk() === false) return;
         const oldTitle = document.title;
         document.title = fileName();
         document.fonts.ready.then(() => {
@@ -887,6 +890,24 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
             setTimeout(() => document.title = oldTitle, 2000);
         });
     }
+
+    /* debtor and guarantor must be different people */
+    function nameClash(alertUser) {
+        const norm = id => ((document.getElementById(id) || {}).value || '').replace(/[\u200b-\u200d\ufeff.…\s]/g, '');
+        const a = norm('in_borrower_name'), b = norm('in_guarantor_name'), same = !!a && a === b;
+        ['in_borrower_name', 'in_guarantor_name'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle('dup', same); });
+        let msg = document.getElementById('dup-name-error');
+        if (!msg) {
+            const g = document.getElementById('in_guarantor_name');
+            if (!g) return same;
+            msg = document.createElement('div'); msg.id = 'dup-name-error'; msg.setAttribute('role', 'alert');
+            g.after(msg);
+        }
+        msg.textContent = same ? '⚠ ऋणी र जमानीकर्ताको नाम एउटै हुन सक्दैन। फरक व्यक्ति राख्नुहोस्।' : '';
+        if (same && alertUser) { alert(msg.textContent); msg.scrollIntoView({ block: 'center' }); }
+        return same;
+    }
+    document.addEventListener('input', e => { if (e.target && (e.target.id === 'in_borrower_name' || e.target.id === 'in_guarantor_name')) nameClash(false); });
 
     /* Erase the saved values and return the form to its starting values */
     function clearRecords() {
@@ -1259,6 +1280,8 @@ function parseCitizenship(lines) {
         const m = c && !/आमा|पति|ठेगाना/.test(c.text) && /थर[\s:ः.\-]*((?:(?!ना[.\s]*प्र)[\u0900-\u0963\u0971-\u097F]+ ?){1,4})/.exec(c.text);
         if (m) out.w_father = m[1].trim();
     }
+    grab('sex', /लि[ङड]?्?ग[\s:ः.\-]*(महिला|पुरुष|अन्य)/);
+    grab('sex', /Sex[\s:.\-]*(Female|Male|Other)/i);
     grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?(?:मिति)?[\\s:ः;.,\\-]*' + DATE));
     if (!rows.some(r => r.text.includes('प्रतिलिपि'))) grab('issueDate', re('^\\s*मिति' + S + DATE));
     grab('bsYear', re('साल' + S + '([२2][०0]' + D + '{2})'));
@@ -1309,6 +1332,7 @@ function fillFields(who, p, status) {
     const id = k => g ? 'in_g_' + k : 'in_' + (k === 'age' ? 'borrower_age' : k);
     const nameId = g ? 'in_guarantor_name' : 'in_borrower_name';
     const ids = [nameId, id('age'), ...['father_name','province','district','municipality','ward','perm_address','citizen_num','citizen_dist','citizen_date'].map(id)];
+    const female = /महिला|female/i.test(p.sex || p.w_sex || '');   // women: father/husband and grandfather/father-in-law stay blank
     const addr = [p.municipality, p.ward && 'वडा नं. ' + np(p.ward), p.district, p.province && p.province + ' प्रदेश'];
     const values = [p.name, ageFrom(p), p.father, p.province, p.district, p.municipality, np(p.ward || ''),
         p.district && p.municipality && p.ward ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
@@ -1318,6 +1342,7 @@ function fillFields(who, p, status) {
     let n = 0;
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
+        if (female && i === 2) return;
         const dbt = p.doubt || {};
         /* anything the reader is not sure of is still filled, but shown orange so it gets checked against the photo */
         const soft = v && (dbt[i] || (i === 7 && (dbt[5] || dbt[6])) || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u));
@@ -1328,7 +1353,8 @@ function fillFields(who, p, status) {
         if (soft) unclear.push(FIELD_NAMES[i] + (i === 8 && !dbt[8] ? ' (अगाडि/पछाडि फरक)' : ''));
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्; सुन्तला रङका कोठा शंकास्पद छन्।` : 'कुनै विवरण स्पष्ट पढिएन।';
+    let msg = female ? 'महिला भएकाले बुबा/पति र बाजे/ससुराको नाम खाली राखियो। ' : '';
+    msg += n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्; सुन्तला रङका कोठा शंकास्पद छन्।` : 'कुनै विवरण स्पष्ट पढिएन।';
     const dob = p.bsYear ? [p.bsYear, p.bsMonth, p.bsDay].filter(Boolean).map(np).join('-') : (p.adYear ? p.adYear + (p.adMonth ? ' ' + p.adMonth : '') + ' (AD)' : '');
     if (dob) msg += ` पढिएको जन्म मिति: ${dob}।`;
     const both = cizImages[who + 'f'] && cizImages[who + 'b'];
@@ -1336,7 +1362,7 @@ function fillFields(who, p, status) {
     if (!p.issueDate && both) unclear.push('जारी मिति (हातले भर्नुहोस्)');
     if (unclear.length) msg += ` ⚠ ${unclear.join(', ')} — फोटोसँग जाँच्नुहोस्।`;
     status.textContent = msg;
-    const needed = ids.map((id, i) => i).filter(i => {
+    const needed = ids.map((id, i) => i).filter(i => !(female && i === 2)).filter(i => {
         const el = document.getElementById(ids[i]);
         return DOTS(el.value) || el.classList.contains('unclear');
     });
