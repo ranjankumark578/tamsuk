@@ -1,5 +1,52 @@
-{ "name": "tamsuk-windows", "version": "1.0.0", "main": "main.js",
-  "scripts": { "postinstall": "node fetch-lang.js", "start": "electron .", "dist": "electron-builder --win portable" },
-  "dependencies": { "tesseract.js": "^5.1.1" },
-  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.0.0" },
-  "build": { "appId": "com.shreeram.tamsuk.win", "files": ["**/*"], "asarUnpack": ["tessdata/**"] } }
+{
+  "name": "tamsuk",
+  "productName": "Tamsuk",
+  "version": "1.0.1",
+  "description": "Shree Ram Tamsuk",
+  "author": "Shree Ram",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "node fetch-lang.js",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "tesseract.js": "^5.1.1"
+  },
+  "devDependencies": {
+    "electron": "37.2.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.shreeram.tamsuk",
+    "files": [
+      "**/*",
+      "!dist/**"
+    ],
+    "asarUnpack": [
+      "tessdata/**",
+      "*.ps1"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis",
+        "appx"
+      ]
+    },
+    "portable": {
+      "artifactName": "Tamsuk-portable.exe"
+    },
+    "nsis": {
+      "artifactName": "Tamsuk-setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "appx": {
+      "artifactName": "Tamsuk-store.appx",
+      "applicationId": "Tamsuk",
+      "identityName": "ShreeRam.Tamsuk",
+      "publisher": "CN=ShreeRam",
+      "publisherDisplayName": "Shree Ram"
+    }
+  }
+}
