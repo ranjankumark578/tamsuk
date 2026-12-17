@@ -941,6 +941,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
     }
     function writeHistory(list) {
         try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); } catch (e) {}
+        window.historyPrune?.();
     }
 
     function saveHistory() {
@@ -951,7 +952,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         if (!data.in_borrower_name.replace(/[.\s]/g, '')) return;
         const key = r => JSON.stringify(r);
         const list = readHistory().filter(item => key(item.data) !== key(data));
-        list.unshift({ time: new Date().toLocaleString(), data });
+        list.unshift({ time: new Date().toLocaleString(), data, extra: window.historyExtra?.() });
         writeHistory(list.slice(0, 100));
         renderHistory();
     }
@@ -984,13 +985,15 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
             label.textContent = `${item.data.in_borrower_name} · रु. ${item.data.in_loan_amount_num} · ${item.time}`;
             const open = document.createElement('button');
             open.textContent = 'Open';
-            open.onclick = () => {
+            open.onclick = async () => {
+                clearCitizenship();   // never mix in the previous person's photos
                 for (const [id, value] of Object.entries(item.data)) {
                     const el = document.getElementById(id);
                     if (el) el.value = value;
                 }
                 try { localStorage.setItem(STORE_KEY, JSON.stringify(item.data)); } catch (e) {}
                 panel.hidden = true;
+                await window.historyApply?.(item.extra);
                 generateTamsuk();
             };
             const del = document.createElement('button');
@@ -1944,6 +1947,125 @@ if (!window.AndroidOCR) {
     /* print goes straight to the chosen printer */
     window.print = () => window.WinScan.print($('win-printer').value);
     refresh();
+})();
+</script>
+<script>
+/* ─── Auto save / auto restore of the last filled form ─── */
+(function () {
+    const KEY = 'tamsuk_last_v1';
+    const inputs = () => [...document.querySelectorAll('.form-grid input:not([type=file]):not([type=checkbox]):not(#ciz-key)')].filter(e => e.id);
+    const areas = () => [...document.querySelectorAll('.ciz-box textarea')];
+    const include = () => document.getElementById('ciz-include');
+    const preview = () => document.getElementById('tamsuk-pdf-content');
+    let ready = false, last = '', lastImages = '', urls = [];
+
+    /* photos are too big for localStorage, so they go to IndexedDB */
+    const db = new Promise(done => {
+        try {
+            const r = indexedDB.open('tamsuk_last', 1);
+            r.onupgradeneeded = () => r.result.createObjectStore('s');
+            r.onsuccess = () => done(r.result);
+            r.onerror = () => done(null);
+        } catch (e) { done(null); }
+    });
+    async function photos(value, key = 'photos') {
+        const d = await db;
+        if (!d) return null;
+        return new Promise(done => {
+            const t = d.transaction('s', value ? 'readwrite' : 'readonly'), s = t.objectStore('s');
+            const r = value ? s.put(value, key) : s.get(key);
+            t.oncomplete = () => done(r.result);
+            t.onerror = t.onabort = () => done(null);
+        });
+    }
+
+    function save() {
+        if (!ready) return;
+        const state = JSON.stringify({
+            fields: Object.fromEntries(inputs().map(e => [e.id, e.value])),
+            auto: inputs().filter(e => e.classList.contains('auto-filled')).map(e => e.id),
+            texts: areas().map(a => a.value),
+            include: include() ? include().checked : true,
+            preview: preview().classList.contains('visible')
+        });
+        if (state !== last) try { localStorage.setItem(KEY, state); last = state; } catch (e) {}
+        const sig = Object.entries(cizImages).map(([k, v]) => k + v.url).join('|');
+        if (sig !== lastImages) {
+            lastImages = sig;
+            photos(Object.fromEntries(Object.entries(cizImages).map(([k, v]) => [k, v.file])));
+        }
+    }
+
+    const currentFiles = () => Object.fromEntries(Object.entries(cizImages).map(([k, v]) => [k, v.file]));
+    function showPhotos(files) {
+        for (const [slot, file] of Object.entries(files || {})) {
+            if (cizImages[slot]) continue;
+            const url = URL.createObjectURL(file);
+            cizImages[slot] = { file, url };
+            const input = [...document.querySelectorAll('.ciz-box input[type=file]')].find(i =>
+                (i.getAttribute('onchange') || '').includes("'" + slot[0] + "'") && i.dataset.side === slot[1]);
+            if (input) input.parentElement.querySelector('img').src = url;
+        }
+        renderCopies();
+    }
+
+    /* what each history record keeps besides the typed fields */
+    window.historyExtra = () => {
+        const pid = 'h' + Date.now() + Math.random().toString(36).slice(2);
+        photos(currentFiles(), pid);
+        return {
+            pid,
+            auto: inputs().filter(e => e.classList.contains('auto-filled')).map(e => e.id),
+            texts: areas().map(a => a.value),
+            include: include() ? include().checked : true
+        };
+    };
+    window.historyApply = async extra => {
+        if (!extra) return;   // record made before this update
+        inputs().forEach(e => e.classList.toggle('auto-filled', extra.auto.includes(e.id)));
+        areas().forEach((a, i) => a.value = extra.texts[i] || '');
+        if (include()) include().checked = extra.include;
+        showPhotos(await photos(null, extra.pid).catch(() => null));
+    };
+    /* remove photos of deleted or replaced records */
+    window.historyPrune = async () => {
+        const d = await db;
+        if (!d) return;
+        const s = d.transaction('s', 'readwrite').objectStore('s');
+        s.getAllKeys().onsuccess = e => {
+            const used = new Set(readHistory().map(r => r.extra?.pid));
+            e.target.result.forEach(k => { if (k !== 'photos' && !used.has(k)) s.delete(k); });
+        };
+    };
+
+    async function restore() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+        if (s) {
+            inputs().forEach(e => {
+                if (e.id in s.fields) e.value = s.fields[e.id];
+                e.classList.toggle('auto-filled', s.auto.includes(e.id));
+            });
+            areas().forEach((a, i) => a.value = s.texts[i] || '');
+            if (include()) include().checked = s.include;
+        }
+        const files = await photos().catch(() => null);
+        showPhotos(files);
+        if (s && s.preview && !nameClash(false)) {
+            const keep = window.saveHistory;
+            window.saveHistory = () => {};   // reopening is not a new record
+            generateTamsuk();
+            window.saveHistory = keep;
+        }
+        ready = true;
+        save();
+    }
+
+    ['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => setTimeout(save, 0)));
+    setInterval(save, 1000);   // catches values filled in by scanning
+    addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', save);
+    restore();
 })();
 </script>
 </body>
