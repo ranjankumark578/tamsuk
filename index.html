@@ -891,23 +891,35 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         });
     }
 
-    /* debtor and guarantor must be different people */
+    /* debtor and guarantor must be different people: same citizenship no., or same name with nothing that tells them apart */
     function nameClash(alertUser) {
-        const norm = id => ((document.getElementById(id) || {}).value || '').replace(/[\u200b-\u200d\ufeff.…\s]/g, '');
-        const a = norm('in_borrower_name'), b = norm('in_guarantor_name'), same = !!a && a === b;
-        ['in_borrower_name', 'in_guarantor_name'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle('dup', same); });
+        const val = id => ((document.getElementById(id) || {}).value || '').replace(/[\u200b-\u200d\ufeff.…\s]/g, '');
+        const digits = id => val(id).replace(/[०-९]/g, c => '०१२३४५६७८९'.indexOf(c)).replace(/[^0-9]/g, '');
+        const nB = val('in_borrower_name'), nG = val('in_guarantor_name');
+        const cB = digits('in_citizen_num'), cG = digits('in_g_citizen_num');
+        const fB = val('in_father_name'), fG = val('in_g_father_name');
+        const sameNum = !!cB && cB === cG;
+        const sameName = !!nB && nB === nG;
+        /* same name, but different citizenship numbers or different fathers = two people who share a name */
+        const sameWho = sameNum || (sameName && !(cB && cG && cB !== cG) && !(fB && fG && fB !== fG));
+        const marks = sameNum ? ['in_citizen_num', 'in_g_citizen_num', 'in_borrower_name', 'in_guarantor_name'] : ['in_borrower_name', 'in_guarantor_name'];
+        ['in_borrower_name', 'in_guarantor_name', 'in_citizen_num', 'in_g_citizen_num'].forEach(id => {
+            const el = document.getElementById(id); if (el) el.classList.toggle('dup', sameWho && marks.includes(id));
+        });
         let msg = document.getElementById('dup-name-error');
         if (!msg) {
             const g = document.getElementById('in_guarantor_name');
-            if (!g) return same;
+            if (!g) return sameWho;
             msg = document.createElement('div'); msg.id = 'dup-name-error'; msg.setAttribute('role', 'alert');
             g.after(msg);
         }
-        msg.textContent = same ? '⚠ ऋणी र जमानीकर्ताको नाम एउटै हुन सक्दैन। फरक व्यक्ति राख्नुहोस्।' : '';
-        if (same && alertUser) { alert(msg.textContent); msg.scrollIntoView({ block: 'center' }); }
-        return same;
+        msg.textContent = !sameWho ? '' : sameNum
+            ? '⚠ ऋणी र जमानीकर्ताको नागरिकता नं. एउटै छ — एउटै व्यक्ति ऋणी र जमानीकर्ता हुन सक्दैन।'
+            : '⚠ ऋणी र जमानीकर्ताको नाम एउटै छ — एउटै व्यक्ति हुन सक्दैन। फरक व्यक्ति राख्नुहोस् (वा नागरिकता नं. भरेर फरक देखाउनुहोस्)।';
+        if (sameWho && alertUser) { alert(msg.textContent); msg.scrollIntoView({ block: 'center' }); }
+        return sameWho;
     }
-    document.addEventListener('input', e => { if (e.target && (e.target.id === 'in_borrower_name' || e.target.id === 'in_guarantor_name')) nameClash(false); });
+    document.addEventListener('input', e => { if (e.target && /^in_(g_)?(citizen_num|father_name)$|^in_(borrower|guarantor)_name$/.test(e.target.id)) nameClash(false); });
 
     /* Erase the saved values and return the form to its starting values */
     function clearRecords() {
