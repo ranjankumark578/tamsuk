@@ -5,14 +5,14 @@ const fs = require('fs'), os = require('os'), path = require('path');
 let win;
 function createWindow() {
   win = new BrowserWindow({
-    width: 1200, height: 900,
+    width: 1200, height: 900, autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true }
   });
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
 const ps = (file, args = [], hidden = true) => new Promise((resolve, reject) =>
-  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, file), ...args],
+  execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, file).replace('app.asar', 'app.asar.unpacked'), ...args],
     { windowsHide: hidden }, (err, so, se) => err ? reject(Object.assign(new Error(se || err.message), { code: err.code })) : resolve(so)));
 
 // installed printers (USB / network) and connected scanners
