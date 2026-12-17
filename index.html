@@ -1291,21 +1291,24 @@ function fillFields(who, p, status) {
     const ids = [nameId, id('age'), ...['father_name','province','district','municipality','ward','perm_address','citizen_num','citizen_dist','citizen_date'].map(id)];
     const addr = [p.municipality, p.ward && 'वडा नं. ' + np(p.ward), p.district, p.province && p.province + ' प्रदेश'];
     const values = [p.name, ageFrom(p), p.father, p.province, p.district, p.municipality, np(p.ward || ''),
-        p.district && p.municipality && p.ward && !(p.doubt || {})[5] && !(p.doubt || {})[6] ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
+        p.district && p.municipality && p.ward ? addr.filter(Boolean).join(', ') : '', np(p.num || ''), p.issueDist, np(p.issueDate || '')];
     /* Nepali and English birth years must agree (BS = AD + 56/57); if not, one was misread */
     if (p.bsYear && p.adYear && Math.abs(+en(p.bsYear) - 57 - +p.adYear) > 1) p.dob_u = '1';
     const unclear = [];
     let n = 0;
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
-        const soft = i === 8 && v && ((p.doubt || {})[8] || p.num_u);   // front and back differ: still fill (from the back) and mark it
-        const bad = (!soft && (p.doubt || {})[i]) || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u);
-        if (!v || bad || !DOTS(el.value)) { if (bad && DOTS(el.value)) unclear.push(FIELD_NAMES[i]); return; }
+        const dbt = p.doubt || {};
+        /* anything the reader is not sure of is still filled, but shown orange so it gets checked against the photo */
+        const soft = v && (dbt[i] || (i === 7 && (dbt[5] || dbt[6])) || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u));
+        const bad = false;
+        if (!v || !DOTS(el.value)) { if (!v && DOTS(el.value) && (dbt[i] || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u))) unclear.push(FIELD_NAMES[i]); return; }
         el.value = v; el.classList.add('auto-filled'); n++;
-        if (soft) { el.classList.add('unclear'); unclear.push('नागरिकता नं. (अगाडि/पछाडि फरक)'); }
+        el.classList.toggle('unclear', !!soft);
+        if (soft) unclear.push(FIELD_NAMES[i] + (i === 8 && !dbt[8] ? ' (अगाडि/पछाडि फरक)' : ''));
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
+    let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्; सुन्तला रङका कोठा शंकास्पद छन्।` : 'कुनै विवरण स्पष्ट पढिएन।';
     const dob = p.bsYear ? [p.bsYear, p.bsMonth, p.bsDay].filter(Boolean).map(np).join('-') : (p.adYear ? p.adYear + (p.adMonth ? ' ' + p.adMonth : '') + ' (AD)' : '');
     if (dob) msg += ` पढिएको जन्म मिति: ${dob}।`;
     const both = cizImages[who + 'f'] && cizImages[who + 'b'];
@@ -1319,6 +1322,8 @@ function fillFields(who, p, status) {
     });
     if (status.closest) trimWords(status.closest('.ciz-box'), needed, ids);
 }
+
+document.addEventListener('input', e => { if (e.isTrusted && e.target.classList && e.target.classList.contains('unclear')) e.target.classList.remove('unclear'); });
 
 /* no key needed: text copied with Google Lens */
 function fillFromText(button, who) {
@@ -1341,7 +1346,7 @@ async function scanCitizenship(input, who) {
     const nameId = g ? 'in_guarantor_name' : 'in_borrower_name';
     const ids = [nameId, id('age'), ...['father_name','province','district','municipality','ward','perm_address','citizen_num','citizen_dist','citizen_date'].map(id)];
     /* remove values from an earlier scan so two people never mix */
-    ids.forEach(i => { const el = document.getElementById(i); if (el.classList.contains('auto-filled')) { el.value = el.defaultValue; el.classList.remove('auto-filled'); } });
+    ids.forEach(i => { const el = document.getElementById(i); if (el.classList.contains('auto-filled')) { el.value = el.defaultValue; el.classList.remove('auto-filled'); } el.classList.remove('unclear'); });
     const key = getKey();
     if (!key) { status.textContent = 'अब “Lens” बटन थिच्नुहोस्।'; return; }
     const run = box.run = (box.run || 0) + 1;
