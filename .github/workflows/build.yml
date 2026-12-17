@@ -80,10 +80,20 @@ jobs:
         with: { name: tamsuk-store-msix, path: app/dist/Tamsuk-store.appx }
 
   backup:
+    needs: [android, windows]
+    if: ${{ !cancelled() }}   # save the source even when a build fails
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
-      - run: git bundle create repository-backup.bundle --all
+      - name: Back up source and history
+        run: |
+          mkdir -p "$RUNNER_TEMP/full"
+          git bundle create "$RUNNER_TEMP/full/repository.bundle" --all
+          git archive --format=zip -o "$RUNNER_TEMP/full/source.zip" HEAD
+      - name: Add the built apps
+        uses: actions/download-artifact@v6
+        continue-on-error: true
+        with: { pattern: 'tamsuk-*', path: '${{ runner.temp }}/full/apps' }
       - uses: actions/upload-artifact@v6
-        with: { name: repository-backup, path: repository-backup.bundle }
+        with: { name: 'full-backup-${{ github.run_number }}', path: '${{ runner.temp }}/full', retention-days: 90 }
