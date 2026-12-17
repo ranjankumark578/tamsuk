@@ -1,6 +1,43 @@
 <!DOCTYPE html>
 <html lang="ne">
 <head>
+<script>
+/* Windows app: same reading pipeline as Android. This stands in for the phone's ML Kit bridge (AndroidOCR),
+   so angle detection, zoom re-reads and the back-side number check all run unchanged. */
+if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
+    window.AndroidOCR = {
+        clearShots() {},
+        print() { return window.WinScan.print((document.getElementById('win-printer') || {}).value || ''); },
+        async recognize(id, base64) {
+            const reply = (words, error, angle) => window.onOcr(id, words, error, angle);
+            try {
+                const bmp = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + base64)).blob());
+                let best = null, bestScore = 0, bestAngle = 0;
+                for (const angle of [0, 90, 270, 180]) {                // same order and stop rule as Android
+                    const turned = angle === 90 || angle === 270, c = document.createElement('canvas');
+                    c.width = turned ? bmp.height : bmp.width; c.height = turned ? bmp.width : bmp.height;
+                    const x = c.getContext('2d');
+                    if (angle === 180) { x.translate(c.width, c.height); x.rotate(Math.PI); }
+                    else if (angle === 90) { x.translate(c.width, 0); x.rotate(Math.PI / 2); }
+                    else if (angle === 270) { x.translate(0, c.height); x.rotate(-Math.PI / 2); }
+                    x.drawImage(bmp, 0, 0);
+                    let score = 0;
+                    const words = (await window.WinScan.ocr(c.toDataURL('image/jpeg', 0.95))).map(w => {
+                        const b = w.bbox, conf = Math.max(0, w.confidence) / 100;
+                        for (const ch of w.text) if (ch >= '\u0900' && ch <= '\u097F') score += conf;
+                        return { confidence: conf, symbols: [...w.text].map(text => ({ text })),
+                            boundingBox: { vertices: [{ x: b.x0, y: b.y0 }, { x: b.x1, y: b.y0 }, { x: b.x1, y: b.y1 }, { x: b.x0, y: b.y1 }] } };
+                    });
+                    if (!best || score > bestScore) { best = words; bestScore = score; bestAngle = angle; }
+                    if (bestScore >= 60) break;
+                }
+                reply(best, null, bestAngle);
+            } catch (e) { reply(null, String((e && e.message) || e), 0); }
+        }
+    };
+}
+</script>
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>सहकारी संस्था लि. - डिजिटल ऋण तमसुक प्रणाली</title>
@@ -1169,7 +1206,11 @@ function parseCitizenship(lines) {
     const start = rows.findIndex(r => /स्था.?ी\s*(?:बास|वास|ठेगाना)|(?:बास|वास)\s*स्थान/.test(r.text));
     const perm = start < 0 ? [] : rows.slice(start, start + 3).filter(r => !/जन्म\s*मिति/.test(r.text));
 
-    grab('num', /^[\s|]*[नर]ा?\.?\s*प्र\.?\s*(?:प\.?\s*)?नं[\s:ः.\-]*([0-9०-९]\S{3,}(?: [0-9०-९][0-9०-९\/\-]*)?)/);
+    /* citizenship no. = the arrowed line at the very top of the front, above नाम थर; never the father's / mother's number */
+    const nameAt = rows.findIndex(r => /^\s*नाम/.test(r.text) && !/अधिकारी|दर्जा/.test(r.text));
+    const ownRow = r => !/आमा|पति|बाबु|बुबा|ठेगाना/.test(r.text);
+    const topRows = (nameAt > 0 ? rows.slice(0, nameAt) : rows).filter(ownRow);
+    grab('num', /[नर]ा?\.?\s*प्र\.?\s*(?:प\.?\s*)?नं[\s:ः.\-]*([0-9०-९]{2}\s*-\s*[0-9०-९]{1,2}\s*-\s*[0-9०-९]{2,3}\s*-\s*[0-9०-९]{4,6})/, topRows);
     grab('name', re('नाम\\s*,?\\s*थर' + S + NAME), rows.filter(r => /^\s*नाम/.test(r.text) && !/अधिकारी|दर्जा/.test(r.text)));
     grab('father', re('(?:[बव]ा[बव][ुू]?|बुबा)(?:को)?\\s*नाम\\s*,?\\s*थर' + S + NAME));
     grab('spouse', re('पत्नीको\\s*नाम\\s*,?\\s*थर' + S + NAME));
@@ -1195,7 +1236,7 @@ function parseCitizenship(lines) {
     grab('enWard', /Ward\s*No\s*[.:]*\s*([0-9]{1,2})(?![0-9])/i, back);
     /* older cards: number like 331044/22903; the English side prints it most cleanly */
     grab('enNum', /Certificate\s*No\.?\s*[:.,\-]*\s*([0-9]{2,6}(?:\s?[-\/]\s?[0-9]{1,6}){1,3})/i);
-    grab('num', /^.{0,4}प्र\.?\s*नं[\s:ः.,\-]*([0-9०-९]{2,6}(?:[-\/][0-9०-९]{1,6}){1,3})/, rows.filter(r => !/आमा|पति|बाबु|ठेगाना/.test(r.text)));
+    grab('num', /[नर]?ा?\.?\s*प्र\.?\s*नं[\s:ः.,\-]*([0-9०-९]{2,6}(?:[-\/][0-9०-९]{1,6}){1,3})/, topRows);
     grab('enMunicipality', /(?:VDC|V\.D\.C\.?|Municipality)\s*[:.]?\s*([A-Za-z]{3,})/i, back);
     grab('issueDist', re('जिल्ला\\s*प्रशासन\\s*कार्या\\S*?[\\s:ः\\-–.,]+(' + W + ')'));
     grab('issueDate', re('जारी\\s*(?:गरेको\\s*)?(?:मिति)?[\\s:ः;.,\\-]*' + DATE));
@@ -1257,9 +1298,11 @@ function fillFields(who, p, status) {
     let n = 0;
     values.forEach((v, i) => {
         const el = document.getElementById(ids[i]);
-        const bad = (p.doubt || {})[i] || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u) || (i === 8 && p.num_u);
+        const soft = i === 8 && v && ((p.doubt || {})[8] || p.num_u);   // front and back differ: still fill (from the back) and mark it
+        const bad = (!soft && (p.doubt || {})[i]) || (i === 10 && p.issueDate_u) || (i === 1 && p.dob_u);
         if (!v || bad || !DOTS(el.value)) { if (bad && DOTS(el.value)) unclear.push(FIELD_NAMES[i]); return; }
         el.value = v; el.classList.add('auto-filled'); n++;
+        if (soft) { el.classList.add('unclear'); unclear.push('नागरिकता नं. (अगाडि/पछाडि फरक)'); }
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     let msg = n ? `${np(String(n))} विवरण भरियो। पहेँलो कोठा सक्कलसँग भिडाउनुहोस्।` : 'कुनै विवरण स्पष्ट पढिएन।';
@@ -1570,7 +1613,7 @@ if (window.AndroidOCR) {
         const jobs = [
             ['issueDate', r => /जारी\s*मि|^\s*मिति/.test(rowText(r)) || dateLike(rowText(r)), () => !out.issueDate || out.issueDate_u],
             ['dob', r => /जन्म\s*मि|महिना|गते/.test(rowText(r)), () => !out.bsYear || out.dob_u],
-            ['num', r => /ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं/.test(rowText(r)), () => !goodNum(out.num)],
+            ['num', r => /ना\.?\s*प्र\.?\s*(?:प\.?\s*)?नं/.test(rowText(r)) && !/आमा|पति|बाबु|बुबा|ठेगाना/.test(rowText(r)), () => !goodNum(out.num)],
         ];
         const variants = [[1, 0], [1.7, 1], [2.5, 2], [1.2, 2], [3.2, 1]];
         for (const [key, find, need] of jobs) {
@@ -1641,7 +1684,7 @@ if (window.AndroidOCR) {
             try { await deepRead(f, a.angle || 0, out, side); } catch (e) {}
             const ln = latinNum(rr); if (ln && !out.numEn) out.numEn = ln;
         }
-        if (out.numEn && out.num !== out.numEn) { out.num = out.numEn; out.num_u = '1'; }
+        if (out.numEn && out.num !== out.numEn) { if (out.num) out.num_u = '1'; out.num = out.numEn; }
         if (mine !== cizClears) return {};
         const who = Object.keys(cizImages).find(k => cizImages[k].file === files[0])[0];
         showWords(document.querySelector(`.ciz-box input[onchange*="'${who}'"]`).closest('.ciz-box'), all);
@@ -1776,6 +1819,64 @@ if (!window.AndroidOCR) {
         return out;
     };
 }
+</script>
+<script>
+/* Windows app: scan citizenship from the printer/scanner (WIA) through window.WinScan, then it is read, shown and printed like any photo */
+(function () {
+    document.querySelectorAll('.ciz-box input[type=file][data-side]').forEach(input => {
+        const who = /'g'/.test(input.getAttribute('onchange')) ? 'g' : 'b', side = input.dataset.side;
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.textContent = '🖨 प्रिन्टरबाट स्क्यान';
+        btn.onclick = async () => {
+            const status = input.closest('.ciz-box').querySelector('.ciz-status');
+            if (!window.WinScan) { status.textContent = 'यो सुविधा Windows एपमा मात्र चल्छ। फोटो छान्नुहोस्।'; return; }
+            try {
+                status.textContent = 'स्क्यान गर्दै…';
+                const url = await window.WinScan.scan({ dpi: 200, deviceId: (document.getElementById('win-scanner') || {}).value || '' });
+                if (!url) { status.textContent = 'स्क्यान रद्द भयो।'; return; }
+                const blob = await (await fetch(url)).blob();
+                const dt = new DataTransfer();
+                dt.items.add(new File([blob], (who === 'g' ? 'guarantor-' : 'borrower-') + side + '.jpg', { type: 'image/jpeg' }));
+                input.files = dt.files;
+                const inc = document.getElementById('ciz-include');
+                if (inc && !inc.checked) { inc.checked = true; }
+                input.dispatchEvent(new Event('change', { bubbles: true }));   // same path as a chosen photo: read, fill, preview, print copy
+            } catch (e) { status.textContent = 'स्क्यान हुन सकेन — ' + (e.message || e); }
+        };
+        input.parentElement.after(btn);
+    });
+})();
+
+/* detect printers / scanners connected to this PC, by USB wire or by network (Wi-Fi / LAN) */
+(function () {
+    if (!window.WinScan || !window.WinScan.devices) return;
+    const first = document.querySelector('.ciz-box'); if (!first) return;
+    const box = document.createElement('div');
+    box.className = 'win-box'; box.style.cssText = 'grid-column:1/-1;font-size:14px;display:block;border:1px solid #ccc;border-radius:6px;padding:10px';   /* not .ciz-box: the Android style hides its paragraphs */
+    box.innerHTML = '<strong>🖨 जडान भएका प्रिन्टर / स्क्यानर</strong> <button type="button" id="win-refresh">🔄 फेरि खोज्नुहोस्</button>'
+        + '<p>प्रिन्टर: <select id="win-printer"></select></p><p>स्क्यानर: <select id="win-scanner"></select></p><p id="win-msg"></p>';
+    first.before(box);
+    const $ = id => box.querySelector('#' + id), fill = (sel, items, label) => {
+        sel.innerHTML = ''; items.forEach(([v, t]) => sel.add(new Option(t, v)));
+        if (!items.length) sel.add(new Option(label, ''));
+    };
+    async function refresh() {
+        $('win-msg').textContent = 'खोज्दै…';
+        try {
+            const d = await window.WinScan.devices(), saved = localStorage.getItem('win_printer');
+            const pr = (d.printers || []).filter(x => !/Virtual/.test(x.type));
+            fill($('win-printer'), [['', 'Windows प्रिन्ट विन्डो (सोध्ने)']].concat(pr.map(x => [x.name, x.name + ' — ' + x.type + (x.isDefault ? ' ★' : '')])), '');
+            if (saved && pr.some(x => x.name === saved)) $('win-printer').value = saved;
+            fill($('win-scanner'), (d.scanners || []).map(x => [x.id, x.name]), 'स्क्यानर भेटिएन');
+            $('win-msg').textContent = `${np(String(pr.length))} प्रिन्टर, ${np(String((d.scanners || []).length))} स्क्यानर भेटियो।`;
+        } catch (e) { $('win-msg').textContent = 'खोज्न सकिएन — ' + (e.message || e); }
+    }
+    $('win-refresh').onclick = refresh;
+    $('win-printer').onchange = e => { try { localStorage.setItem('win_printer', e.target.value); } catch (x) {} };
+    /* print goes straight to the chosen printer */
+    window.print = () => window.WinScan.print($('win-printer').value);
+    refresh();
+})();
 </script>
 </body>
 </html>
