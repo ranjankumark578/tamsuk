@@ -2068,5 +2068,253 @@ if (!window.AndroidOCR) {
     restore();
 })();
 </script>
+<!-- ═══ Live Sync (Phone ↔ PC) — self-contained; delete this block to remove the feature ═══ -->
+<style>
+#ls-open{position:fixed;right:12px;bottom:12px;z-index:9000;padding:10px 14px;border-radius:24px;border:0;background:#0f172a;color:#fff}
+#ls-box{position:fixed;right:12px;bottom:64px;z-index:9001;width:min(340px,calc(100vw - 24px));max-height:75vh;overflow:auto;background:#fff;color:#111;border:1px solid #94a3b8;border-radius:12px;padding:14px;box-shadow:0 8px 30px #0005}
+#ls-box[hidden],#ls-box [hidden]{display:none}
+#ls-box input{width:100%;box-sizing:border-box;margin:4px 0;padding:8px}
+#ls-box button{padding:8px 12px;margin:4px 4px 4px 0}
+#ls-id{font:700 20px monospace;user-select:all;word-break:break-all}
+@media print{#ls-open,#ls-box{display:none!important}}
+</style>
+<button type="button" id="ls-open">🔄 Sync: <span>Disconnected</span></button>
+<div id="ls-box" hidden>
+  <strong>Live Sync (Phone ↔ PC)</strong>
+  <p><button type="button" id="ls-host">Host (कोड बनाउने)</button></p>
+  <div id="ls-code" hidden><div id="ls-id"></div><button type="button" id="ls-copy">Copy</button></div>
+  <input id="ls-join-id" placeholder="अर्को device को कोड" autocomplete="off" autocapitalize="characters">
+  <button type="button" id="ls-join">Join</button><button type="button" id="ls-stop">Stop</button>
+  <button type="button" id="ls-allow" hidden>✅ यो device लाई अनुमति दिनुहोस्</button>
+  <p id="ls-msg" role="status">Join गर्ने device को फारम host को विवरणले बदलिन्छ।</p>
+  <details><summary>TURN server (optional)</summary>
+    <input id="ls-turn-url" placeholder="turn:host:3478"><input id="ls-turn-user" placeholder="username"><input id="ls-turn-pass" type="password" placeholder="password">
+  </details>
+</div>
+<script>
+(function () {
+    const LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
+    const PREFIX = 'tamsuk-', MAX_PHOTO = 8 * 1024 * 1024;
+    const $ = id => document.getElementById(id);
+    const rand = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+    const token = rand(16);
+
+    let peer, conn, role, code, approved, linked, firstSync, lastSeen, retry, allowed;
+    let ver = {}, shadow = {};
+    let isApplyingRemoteUpdate = false;
+    let queue = Promise.resolve();   // apply remote messages one at a time, in order
+
+    function status(s, msg) {
+        $('ls-open').querySelector('span').textContent = s;
+        if (msg !== undefined) $('ls-msg').textContent = msg;
+    }
+
+    /* ── current app state as flat key → value ── */
+    const fields = () => [...document.querySelectorAll('.form-grid input:not([type=file]):not([type=checkbox]):not(#ciz-key)')].filter(e => e.id);
+    const areas = () => [...document.querySelectorAll('.ciz-box textarea')];
+    function snapshot() {
+        const s = {};
+        fields().forEach(e => s['f:' + e.id] = JSON.stringify([e.value, e.classList.contains('auto-filled')]));
+        areas().forEach((a, i) => s['t:' + i] = JSON.stringify(a.value));
+        const inc = $('ciz-include'); if (inc) s.include = JSON.stringify(inc.checked);
+        ['bf', 'bb', 'gf', 'gb'].forEach(k => s['p:' + k] = cizImages[k] ? cizImages[k].file.size + ':' + cizImages[k].url : '');
+        return s;
+    }
+
+    function send(msg) { if (conn && conn.open) conn.send(msg); }
+
+    async function sendKey(key, value) {
+        if (!key.startsWith('p:')) return send({ type: 'FIELD_UPDATE', payload: { key, v: ver[key] || 0, value } });
+        const file = cizImages[key.slice(2)]?.file;
+        if (file && file.size > MAX_PHOTO) return status('Connected', 'फोटो 8 MB भन्दा ठूलो छ, पठाइएन।');
+        /* PeerJS splits large binary messages into chunks itself */
+        send({ type: 'DOC_UPDATE', payload: { key, v: ver[key] || 0, data: file ? await file.arrayBuffer() : null, mime: file?.type } });
+    }
+
+    /* note local changes (typing, scanning, Clear All, History → Open) and send them */
+    function scan() {
+        if (!role || isApplyingRemoteUpdate) return;
+        const now = snapshot();
+        for (const [key, value] of Object.entries(now)) {
+            if (shadow[key] === value) continue;
+            shadow[key] = value;
+            ver[key] = (ver[key] || 0) + 1;
+            if (linked) sendKey(key, value);
+        }
+    }
+
+    function apply(type, p, force) {
+        scan();   // register unsent local edits first
+        const mine = ver[p.key] || 0;
+        /* newer version wins; on a tie the host wins */
+        if (!force && (p.v < mine || (p.v === mine && role === 'host'))) return;
+        isApplyingRemoteUpdate = true;
+        try {
+            if (type === 'DOC_UPDATE') {
+                const slot = p.key.slice(2);
+                if (!['bf', 'bb', 'gf', 'gb'].includes(slot)) return;
+                const input = [...document.querySelectorAll('.ciz-box input[type=file]')].find(i =>
+                    (i.getAttribute('onchange') || '').includes("'" + slot[0] + "'") && i.dataset.side === slot[1]);
+                if (cizImages[slot]) URL.revokeObjectURL(cizImages[slot].url);
+                delete cizImages[slot];
+                input.value = '';
+                const img = input.parentElement.querySelector('img');
+                img.removeAttribute('src');
+                if (p.data) {
+                    const file = new File([p.data], slot + '.jpg', { type: p.mime || 'image/jpeg' });
+                    cizImages[slot] = { file, url: URL.createObjectURL(file) };
+                    img.src = cizImages[slot].url;
+                }
+                renderCopies();
+            } else {
+                const value = JSON.parse(p.value);
+                if (p.key.startsWith('f:')) {
+                    const el = fields().find(e => e.id === p.key.slice(2));
+                    if (el) { el.value = value[0]; el.classList.toggle('auto-filled', value[1]); }
+                } else if (p.key.startsWith('t:')) {
+                    const a = areas()[+p.key.slice(2)]; if (a) a.value = value;
+                } else if (p.key === 'include' && $('ciz-include')) { $('ciz-include').checked = value; renderCopies(); }
+                nameClash(false);
+            }
+            ver[p.key] = p.v;
+        } finally {
+            shadow = Object.assign(shadow, { [p.key]: snapshot()[p.key] });
+            isApplyingRemoteUpdate = false;
+        }
+    }
+
+    async function sendState() {
+        scan();
+        for (const [key, value] of Object.entries(snapshot())) await sendKey(key, value);
+        send({ type: 'STATE_SYNC', payload: 'done' });
+    }
+
+    async function onMessage(c, m) {
+        if (c !== conn || !m) return;
+        lastSeen = Date.now();
+        if (m.type === 'PING') return;
+        if (m.type === 'HELLO' && role === 'host') {
+            c.token = m.payload;
+            if (allowed === c.token) return welcome();
+            $('ls-allow').hidden = false; $('ls-box').hidden = false;
+            return status('Connecting...', 'नयाँ device जोडिन खोज्दैछ। तपाईंकै हो भने मात्र अनुमति दिनुहोस्।');
+        }
+        if (m.type === 'WELCOME' && role === 'client') {
+            approved = true;
+            if (firstSync) { saveHistory(); return; }   // keep a copy of this device's form before it is replaced
+            linked = true; status('Connected', 'Sync भइरहेको छ।');
+            return sendState();   // reconnect: exchange edits made while offline
+        }
+        if (!approved) return;    // nothing is accepted from an unapproved device
+        if (m.type === 'FIELD_UPDATE' || m.type === 'DOC_UPDATE') apply(m.type, m.payload, firstSync);
+        if (m.type === 'STATE_SYNC' && firstSync) { firstSync = false; linked = true; status('Connected', 'Sync भइरहेको छ।'); }
+    }
+
+    function welcome() {
+        allowed = conn.token; approved = linked = true;
+        $('ls-allow').hidden = true;
+        send({ type: 'WELCOME' });
+        status('Connected', 'Sync भइरहेको छ।');
+        sendState();
+    }
+
+    function wire(c) {
+        conn = c; approved = linked = false; lastSeen = Date.now();
+        c.on('open', () => { lastSeen = Date.now(); if (role === 'client') send({ type: 'HELLO', payload: token }); if (role === 'client') status('Connecting...', 'Host मा अनुमति दिनुहोस्।'); });
+        c.on('data', m => queue = queue.then(() => onMessage(c, m)).catch(e => status('Connected', 'Sync त्रुटि: ' + e.message)));
+        c.on('close', () => lost(c));
+        c.on('error', () => lost(c));
+    }
+
+    function lost(c) {
+        if (c !== conn) return;
+        conn = null; approved = linked = false; c.close();
+        $('ls-allow').hidden = true;
+        if (!role) return;
+        status('Connecting...', 'सम्पर्क टुट्यो। फेरि जोड्दै…');
+        again();
+    }
+
+    function again() {
+        clearTimeout(retry);
+        retry = setTimeout(() => {
+            if (!role) return;
+            if (!peer || peer.destroyed) return start();
+            if (peer.disconnected) peer.reconnect();
+            else if (role === 'client' && !conn) wire(peer.connect(PREFIX + code, { reliable: true }));
+            again();
+        }, 4000);
+    }
+
+    function options() {
+        const [url, username, credential] = ['url', 'user', 'pass'].map(k => $('ls-turn-' + k).value.trim());
+        try { localStorage.setItem('tamsuk_turn', JSON.stringify([url, username, credential])); } catch (e) {}
+        /* without your own TURN server, PeerJS's built-in ICE settings are used */
+        return url ? { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: url, username, credential }] } } : {};
+    }
+
+    function start() {
+        const p = peer = role === 'host' ? new Peer(PREFIX + code, options()) : new Peer(options());
+        p.on('open', () => {
+            if (p !== peer) return;
+            if (role === 'client') { if (!conn) wire(p.connect(PREFIX + code, { reliable: true })); }
+            else if (!conn) status('Connecting...', 'अर्को device मा यो कोड हालेर Join थिच्नुहोस्।');
+        });
+        p.on('connection', c => {
+            /* one partner only; the approved one may replace its own stale link */
+            if (conn && conn.open && approved && Date.now() - lastSeen < 12000) return c.close();
+            const old = conn; wire(c); old?.close();
+        });
+        p.on('disconnected', again);
+        p.on('error', e => {
+            if (p !== peer) return;
+            const text = { 'peer-unavailable': 'त्यो कोड भेटिएन। Host खुला छ कि जाँच्नुहोस्।', network: 'इन्टरनेट जाँच्नुहोस्।', webrtc: 'सिधा जोड्न सकिएन। TURN server चाहिन सक्छ।' }[e.type] || e.type;
+            status('Connecting...', text);
+            if (conn && !conn.open) conn = null;
+            again();
+        });
+    }
+
+    const loadLib = () => window.Peer ? Promise.resolve() : new Promise((ok, fail) => {
+        const s = document.createElement('script');
+        s.src = LIB; s.onload = ok; s.onerror = () => { s.remove(); fail(); };
+        document.head.append(s);
+    });
+
+    function stop() {
+        role = null; clearTimeout(retry);
+        const p = peer; peer = conn = null; p?.destroy();
+        approved = linked = false; allowed = null;
+        $('ls-code').hidden = $('ls-allow').hidden = true;
+        status('Disconnected', '');
+    }
+
+    async function begin(as) {
+        const id = as === 'host' ? rand(10) : $('ls-join-id').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (id.length !== 10) return status('Disconnected', '10 अक्षरको कोड हाल्नुहोस्।');
+        stop(); status('Connecting...', '');
+        try { await loadLib(); } catch (e) { return status('Disconnected', 'PeerJS लोड भएन। इन्टरनेट जाँच्नुहोस्।'); }
+        role = as; code = id; ver = {}; shadow = snapshot(); firstSync = as === 'client';
+        if (as === 'host') { $('ls-id').textContent = code; $('ls-code').hidden = false; }
+        start();
+    }
+
+    $('ls-open').onclick = () => $('ls-box').hidden = !$('ls-box').hidden;
+    $('ls-host').onclick = () => begin('host');
+    $('ls-join').onclick = () => begin('client');
+    $('ls-stop').onclick = stop;
+    $('ls-allow').onclick = () => { if (conn) welcome(); };
+    $('ls-copy').onclick = () => navigator.clipboard?.writeText(code).catch(() => {});
+    try { JSON.parse(localStorage.getItem('tamsuk_turn') || '[]').forEach((v, i) => $('ls-turn-' + ['url', 'user', 'pass'][i]).value = v); } catch (e) {}
+
+    setInterval(scan, 700);
+    setInterval(() => {
+        if (!conn || !conn.open) return;
+        send({ type: 'PING' });
+        if (Date.now() - lastSeen > 20000) lost(conn);
+    }, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) lastSeen = Date.now(); });
+})();
+</script>
 </body>
 </html>
