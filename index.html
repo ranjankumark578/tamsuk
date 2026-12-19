@@ -243,17 +243,21 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         .pho-box { grid-column: 1/-1; display: flex; gap: 12px; align-items: flex-start; font-size: 14px; }
         .pho-box label { border: 1px dashed var(--accent-color); border-radius: 6px; padding: 10px; width: 190px; max-width: 70%; }
         .pho-box input { display: block; width: 100%; margin-top: 6px; }
-        .pho-box img { display: block; width: 92px; height: 118px; object-fit: cover; margin-top: 6px; border: 1px solid #0f172a; }
+        .pho-box img { display: block; width: 3.5cm; height: 4.5cm; object-fit: cover; margin-top: 6px; border: 1px solid #0f172a; }
         .pho-box img:not([src]) { display: none; }
         .pho-box button { padding: 8px 12px; margin-top: 8px; }
-        .doc-photo { position: absolute; left: 30px; top: 28px; width: 92px; height: 118px; object-fit: cover; border: 1px solid #0f172a; background: #fff; }
-        .a4-page.has-photo .doc-header { padding-left: 112px; padding-right: 112px; }
+        .doc-photo { position: absolute; right: 30px; top: 30px; width: 3.5cm; height: 4.5cm; object-fit: cover; border: 1px solid #0f172a; background: #fff; }
+        .a4-page.has-photo .doc-header { padding-left: calc(3.5cm + 14px); padding-right: calc(3.5cm + 14px); min-height: calc(4.5cm + 8px); display: flex; flex-direction: column; justify-content: center; }
         .rn-toggle { grid-column: 1/-1; font-size: 14px; }
         .form-group input.auto-filled { background: #fef9c3; border-color: #ca8a04; }
         .form-group input.dup { background: #fee2e2 !important; border: 2px solid #dc2626 !important; }
         #dup-name-error { color: #dc2626; font-weight: 600; margin-top: 6px; }
-        #ciz-page figure { margin: 0 0 8px; text-align: center; font-size: 14px; }
-        #ciz-page img { max-width: 100%; max-height: 235px; }
+        #ciz-page > div { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+        #ciz-page .ciz-col { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+        #ciz-page .ciz-h { font-weight: 800; font-size: 15px; border-bottom: 2px solid #0f172a; width: 100%; text-align: center; padding-bottom: 3px; }
+        #ciz-page figure { margin: 0; width: 100%; text-align: center; font-size: 13px; }
+        #ciz-page img { width: 100%; max-height: 300px; object-fit: contain; border: 1px solid #cbd5e1; }
+        #ciz-page figure.pp img { width: 3.5cm; height: 4.5cm; object-fit: cover; border: 1px solid #0f172a; }
         .ciz-box textarea { width: 100%; margin-top: 8px; padding: 8px; }
         .ciz-box button { padding: 8px 16px; }
 
@@ -286,7 +290,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
 
     <div class="form-grid">
 
-        <label class="rn-toggle"><input type="checkbox" id="rn-on" checked> English अक्षर आफैं नेपालीमा बदल्ने (ram → रम, raam → राम, seetaa → सीता)</label>
+        <label class="rn-toggle"><input type="checkbox" id="rn-on" checked> English अक्षर र अङ्क आफैं नेपालीमा बदल्ने (ram → रम, raam → राम, 2083 → २०८३)</label>
         <!-- क) संस्थाको विवरण -->
         <div class="section-title">क) संस्थाको विवरण</div>
         <div class="form-group">
@@ -1480,6 +1484,7 @@ function placePhotos() {
         else if (im) im.remove();
         pg.classList.toggle('has-photo', !!c);
     }));
+    try { fitPages(); } catch (e) {}
 }
 function renderCopies() {
     const page = document.getElementById('ciz-page');
@@ -1487,11 +1492,19 @@ function renderCopies() {
     const wrap = page.querySelector('div');
     wrap.innerHTML = '';
     const hasCiz = ['bf', 'bb', 'gf', 'gb'].some(k => cizImages[k]);
-    [['bp', 'ऋणीको फोटो'], ['bf', 'ऋणी — अगाडि'], ['bb', 'ऋणी — पछाडि'], ['gp', 'जमानीकर्ताको फोटो'], ['gf', 'जमानीकर्ता — अगाडि'], ['gb', 'जमानीकर्ता — पछाडि']].forEach(([k, label]) => {
-        if (!cizImages[k] || !hasCiz) return;
-        const fig = document.createElement('figure'), img = new Image(), cap = document.createElement('figcaption');
-        img.src = cizImages[k].url; cap.textContent = label;
-        fig.append(img, cap); wrap.append(fig);
+    /* everything on ONE A4 page: debtor on the left, guarantor on the right; photo first, then the card front and back */
+    [['b', 'ऋणी'], ['g', 'धनजमानीकर्ता']].forEach(([w, title]) => {
+        const items = [[w + 'p', 'फोटो', 'pp'], [w + 'f', 'नागरिकता — अगाडि', ''], [w + 'b', 'नागरिकता — पछाडि', '']].filter(([k]) => cizImages[k] && hasCiz);
+        if (!items.length) return;
+        const col = document.createElement('div'); col.className = 'ciz-col';
+        const h = document.createElement('div'); h.className = 'ciz-h'; h.textContent = title; col.append(h);
+        items.forEach(([k, label, cls]) => {
+            const fig = document.createElement('figure'), img = new Image(), cap = document.createElement('figcaption');
+            if (cls) fig.className = cls;
+            img.src = cizImages[k].url; cap.textContent = label;
+            fig.append(img, cap); col.append(fig);
+        });
+        wrap.append(col);
     });
     const on = wrap.children.length && document.getElementById('ciz-include').checked;
     page.classList.toggle('a4-page', !!on);
@@ -2618,19 +2631,26 @@ const RN = (() => {
     /* Typing English letters in a text box turns them into Nepali; numbers, dates and IDs are left alone */
     const SKIP = /^in_(reg_num|reg_date|pan_num|borrower_id|borrower_age|ward|citizen_num|citizen_date|loan_amount_num|interest_rate|g_age|g_ward|g_citizen_num|g_citizen_date|year|month|day|count|witness_age)$/;
     const on = () => { const c = document.getElementById('rn-on'); return !c || c.checked; };
-    const ok = el => el && el.matches && el.matches('.form-group input[type=text]') && !SKIP.test(el.id) && on();
-    const conv = v => v.replace(/[A-Za-z]+/g, RN);
+    const isField = el => el && el.matches && el.matches('.form-group input[type=text]') && on();
+    const ok = el => isField(el) && !SKIP.test(el.id);
+    const nd = t => t.replace(/[0-9]/g, d => '०१२३४५६७८९'[d]);
+    const conv = v => nd(v.replace(/[A-Za-z]+/g, RN));
     const st = el => el._rn || (el._rn = { pre: el.value, buf: '', shown: el.value });
     try { const c = document.getElementById('rn-on'); if (c) { c.checked = localStorage.getItem('tamsuk_roman') !== '0'; c.onchange = () => { try { localStorage.setItem('tamsuk_roman', c.checked ? '1' : '0'); } catch (e) {} }; } } catch (e) {}
     document.addEventListener('focusin', e => { if (ok(e.target)) e.target._rn = { pre: e.target.value, buf: '', shown: e.target.value }; });
     document.addEventListener('focusout', e => { if (e.target._rn) e.target._rn = null; });
     document.addEventListener('input', e => {
-        const el = e.target; if (!ok(el)) return;
+        const el = e.target;
+        if (isField(el) && SKIP.test(el.id)) {                 // numbers, dates, IDs: only the digits change
+            if (/[0-9]/.test(el.value)) { const p = el.selectionStart; el.value = nd(el.value); try { el.setSelectionRange(p, p); } catch (x) {} }
+            return;
+        }
+        if (!ok(el)) return;
         const s = st(el), v = el.value;
         if (v !== s.shown) {
             if (v.startsWith(s.shown)) {                       // typed or pasted at the end
                 for (const ch of v.slice(s.shown.length)) {
-                    if (/[A-Za-z]/.test(ch)) s.buf += ch; else { s.pre += RN(s.buf) + ch; s.buf = ''; }
+                    if (/[A-Za-z]/.test(ch)) s.buf += ch; else { s.pre += RN(s.buf) + nd(ch); s.buf = ''; }
                 }
             } else if (s.shown.startsWith(v)) {                // backspace at the end
                 if (s.buf) s.buf = s.buf.slice(0, -1); else s.pre = v;
