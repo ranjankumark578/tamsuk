@@ -319,7 +319,10 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         <!-- ख) ऋणी सदस्यको विवरण -->
         <div class="section-title">ख) ऋणी सदस्यको विवरण</div>
         <label class="ciz-box">Cloud Vision API key (यही फोनमा मात्र बचत हुन्छ)<input type="password" id="ciz-key" autocomplete="off" onchange="saveKey(this.value)"></label>
-        <div class="ciz-box">Gemini API key (वैकल्पिक — भए Gemini ले पहिले पढ्छ; यही उपकरणमा मात्र बचत हुन्छ)<input type="password" id="ciz-gkey" autocomplete="off" onchange="saveGeminiKey(this.value)"><button type="button" onclick="testGemini(this)">जाँच (Test)</button><span id="ciz-gtest"></span></div>
+        <div class="ciz-box" id="ciz-gbox">Gemini API key (ऋणी र जमानीकर्ता दुवैको नागरिकता — अगाडि/पछाडि — यसैले पढ्छ)
+            <div id="ciz-gform"><input type="password" id="ciz-gkey" autocomplete="off" onchange="lockGeminiKey()"><button type="button" onclick="lockGeminiKey()">सुरक्षित गर्नुहोस् (Save &amp; Lock)</button></div>
+            <div id="ciz-glocked" style="display:none">🔒 API key सुरक्षित भयो — लुकाइएको छ, फेरि देखिँदैन।</div>
+            <button type="button" onclick="testGemini(this)">जाँच (Test)</button><span id="ciz-gtest"></span></div>
         <div class="ciz-box"><strong>ऋणीको नागरिकता स्क्यान / अपलोड</strong><div><label>अगाडिको भाग<input type="file" accept="image/*" data-side="f" onchange="scanCitizenship(this,'b')"><img alt=""></label><label>पछाडिको भाग<input type="file" accept="image/*" data-side="b" onchange="scanCitizenship(this,'b')"><img alt=""></label></div><button type="button" onclick="pasteAndFill(this,'b')">📋 पेस्ट गरेर भर्नुहोस्</button><p><button type="button" onclick="openInLens(this,'b','f')">अगाडि Lens मा</button> <button type="button" onclick="openInLens(this,'b','b')">पछाडि Lens मा</button> <button type="button" class="ciz-fill" style="display:none" onclick="fillFromText(this,'b')"></button> <button type="button" onclick="pasteAndFill(this,'b')">पेस्ट गरी भर्नुहोस्</button></p><textarea rows="4" placeholder="Lens बाट कपी गरेको पाठ"></textarea><p class="ciz-status" role="status"></p></div>
         <label class="ciz-box"><input type="checkbox" id="ciz-include" checked onchange="renderCopies()"> तमसुकसँगै नागरिकताको प्रतिलिपि पनि प्रिन्ट गर्ने</label>
         <div class="form-group">
@@ -2327,6 +2330,8 @@ if (!window.AndroidOCR) {
     const G_RETIRED = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'];
     const G_HOST = 'https://generativelanguage.googleapis.com';
     let gNote = '';
+    const G_LOCK_DB = 'tamsuk_secure';
+    const G_BUILT_IN_KEY = '';   // optional: paste your key between the quotes to build it into the app itself (survives even clearing app data)
 
     /* spaces, line breaks and stray quotes / brackets that come along with a pasted key */
     const cleanKey = raw => String(raw || '').replace(/\s+/g, '').replace(/^[\[({<"'`]+/, '').replace(/[\])}>"'`,;]+$/, '');
@@ -2334,8 +2339,51 @@ if (!window.AndroidOCR) {
         let m = ''; try { m = (localStorage.getItem(G_MODEL) || '').trim().replace(/^models\//, ''); } catch (e) {}
         return !m || G_RETIRED.includes(m) ? G_DEFAULT_MODEL : m;
     };
-    window.getGeminiKey = () => { try { return cleanKey(localStorage.getItem(G_KEY)); } catch (e) { return ''; } };
-    window.saveGeminiKey = v => { try { localStorage.setItem(G_KEY, cleanKey(v)); } catch (e) {} const i = document.getElementById('ciz-gkey'); if (i) i.value = cleanKey(v); };
+    /* The key lives in 3 places (localStorage + IndexedDB + memory), is checked before it is locked, and once saved
+       the input is removed from the page: it is never shown again and cannot be replaced from the screen. */
+    const lsGet = () => { try { return cleanKey(localStorage.getItem(G_KEY)); } catch (e) { return ''; } };
+    const lsSet = v => { try { localStorage.setItem(G_KEY, v); } catch (e) {} };
+    let mem = '';
+    const idb = () => new Promise((res, rej) => {
+        const r = indexedDB.open(G_LOCK_DB, 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    const idbGet = async () => { const d = await idb(); return new Promise(res => { const q = d.transaction('kv').objectStore('kv').get('gemini'); q.onsuccess = () => res(cleanKey(q.result)); q.onerror = () => res(''); }); };
+    const idbSet = async v => { const d = await idb(); return new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, 'gemini'); t.oncomplete = () => res(); t.onerror = () => res(); }); };
+    window.getGeminiKey = () => cleanKey(G_BUILT_IN_KEY) || lsGet() || mem;
+    function showGeminiState() {
+        const has = !!window.getGeminiKey();
+        const form = document.getElementById('ciz-gform'), lock = document.getElementById('ciz-glocked');
+        if (has && form) form.remove();                     // removed from the page for good: nothing left to un-hide
+        if (lock) lock.style.display = has ? '' : 'none';
+    }
+    window.lockGeminiKey = async () => {
+        if (window.getGeminiKey()) { showGeminiState(); return; }
+        const inp = document.getElementById('ciz-gkey'), out = document.getElementById('ciz-gtest');
+        const k = cleanKey(inp && inp.value);
+        if (!k) { out.textContent = ' पहिले key हाल्नुहोस्।'; return; }
+        out.textContent = ' जाँच हुँदै…';
+        try { await call(k, [{ text: 'Reply with the single word OK' }], false); }
+        catch (e) { out.textContent = ' ✗ ' + e.message + ' — key सुरक्षित भएन।'; return; }   // a wrong key is never locked in
+        mem = k; lsSet(k);
+        try { await idbSet(k); } catch (e) {}
+        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+        if (inp) inp.value = '';
+        showGeminiState();
+        out.textContent = ' ✓ Works — key सुरक्षित र लुकाइयो';
+    };
+    window.saveGeminiKey = window.lockGeminiKey;   // old name, same safe path
+    /* if one copy was wiped, bring it back from the other */
+    (async () => {
+        try {
+            const a = lsGet(), b = await idbGet();
+            if (!a && b) { lsSet(b); mem = b; }
+            else if (a && !b) { mem = a; await idbSet(a); }
+        } catch (e) {}
+        showGeminiState();
+    })();
+    showGeminiState();
 
     const PROMPT = `You are reading a Nepali citizenship certificate (नागरिकता प्रमाणपत्र). The photo(s) show its FRONT (Nepali) and/or BACK (English). Read ONLY what is actually printed. Never guess, never invent, never reuse a value from a different field. If any part of a value is covered, stamped over, blurred or shown as X/XXX, return "" for the WHOLE field (never a partial or completed value) and add its key to "doubtful". If you can read it but are not fully sure, return your best reading and add the key to "doubtful".
 Return ONE JSON object with exactly these string keys:
@@ -2446,7 +2494,9 @@ Output only the JSON.`;
         if (a < 0 || b <= a) throw new Error('Gemini answered, but not with the card data - try again or retake the photo');
         let j; try { j = JSON.parse(text.slice(a, b + 1)); } catch (e) { throw new Error('Gemini answer was not valid JSON - try again or retake the photo'); }
         const out = toFields(j);
+        const note = gNote; gNote = '';
         if (!Object.keys(out).length) throw new Error('Gemini could not read the card');
+        if (note) Object.defineProperty(out, '_gNote', { value: note });
         return out;
     }
 
@@ -2454,17 +2504,25 @@ Output only the JSON.`;
     const previousRead = readWithVision;
     readWithVision = async function (files, key) {
         const gk = window.getGeminiKey();
+        let note = '';
         if (gk) {
-            gNote = '';
-            try { return await readWithGemini(files, gk); }
-            catch (e) { gNote = 'Gemini: ' + e.message + ' — पुरानो reader प्रयोग भयो।'; }
+            try { return await readWithGemini(files, gk); }          // same reader for the debtor (b) and the guarantor (g), front + back
+            catch (e) {
+                if (key === 'gemini') throw e;                         // no other reader configured: show the real reason
+                note = 'Gemini: ' + e.message + ' — पुरानो reader प्रयोग भयो।';
+            }
         }
-        return previousRead(files, key);
+        const r = await previousRead(files, key);
+        if (note && r && typeof r === 'object') Object.defineProperty(r, '_gNote', { value: note });
+        return r;
     };
+    const savedKeyFn = getKey;
+    getKey = () => savedKeyFn() || (window.getGeminiKey() ? 'gemini' : '');   // Gemini alone is enough to start a scan
     const previousFill = fillFields;
     fillFields = function (who, p, status) {
+        const n = p && p._gNote;
         previousFill(who, p, status);
-        if (gNote) { status.textContent += ' ⚠ ' + gNote; gNote = ''; }
+        if (n) status.textContent += ' ⚠ ' + n;
     };
 
     window.testGemini = async button => {
@@ -2475,7 +2533,6 @@ Output only the JSON.`;
         catch (e) { out.textContent = ' ✗ ' + e.message; }
         button.disabled = false;
     };
-    const box = document.getElementById('ciz-gkey'); if (box) box.value = window.getGeminiKey();
 })();
 </script>
 </body>
