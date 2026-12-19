@@ -319,6 +319,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         <!-- ख) ऋणी सदस्यको विवरण -->
         <div class="section-title">ख) ऋणी सदस्यको विवरण</div>
         <label class="ciz-box">Cloud Vision API key (यही फोनमा मात्र बचत हुन्छ)<input type="password" id="ciz-key" autocomplete="off" onchange="saveKey(this.value)"></label>
+        <div class="ciz-box">Gemini API key (वैकल्पिक — भए Gemini ले पहिले पढ्छ; यही उपकरणमा मात्र बचत हुन्छ)<input type="password" id="ciz-gkey" autocomplete="off" onchange="saveGeminiKey(this.value)"><button type="button" onclick="testGemini(this)">जाँच (Test)</button><span id="ciz-gtest"></span></div>
         <div class="ciz-box"><strong>ऋणीको नागरिकता स्क्यान / अपलोड</strong><div><label>अगाडिको भाग<input type="file" accept="image/*" data-side="f" onchange="scanCitizenship(this,'b')"><img alt=""></label><label>पछाडिको भाग<input type="file" accept="image/*" data-side="b" onchange="scanCitizenship(this,'b')"><img alt=""></label></div><button type="button" onclick="pasteAndFill(this,'b')">📋 पेस्ट गरेर भर्नुहोस्</button><p><button type="button" onclick="openInLens(this,'b','f')">अगाडि Lens मा</button> <button type="button" onclick="openInLens(this,'b','b')">पछाडि Lens मा</button> <button type="button" class="ciz-fill" style="display:none" onclick="fillFromText(this,'b')"></button> <button type="button" onclick="pasteAndFill(this,'b')">पेस्ट गरी भर्नुहोस्</button></p><textarea rows="4" placeholder="Lens बाट कपी गरेको पाठ"></textarea><p class="ciz-status" role="status"></p></div>
         <label class="ciz-box"><input type="checkbox" id="ciz-include" checked onchange="renderCopies()"> तमसुकसँगै नागरिकताको प्रतिलिपि पनि प्रिन्ट गर्ने</label>
         <div class="form-group">
@@ -2314,6 +2315,167 @@ if (!window.AndroidOCR) {
         if (Date.now() - lastSeen > 20000) lost(conn);
     }, 5000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) lastSeen = Date.now(); });
+})();
+</script>
+<script>
+/* Gemini reader (optional). With a Gemini key saved, the card photos are read by Google Gemini and every detail
+   comes back as exact text. If Gemini fails for any reason, the reader that was there before is used. */
+(() => {
+    const G_KEY = 'tamsuk_gemini_key', G_MODEL = 'tamsuk_gemini_model';
+    const G_DEFAULT_MODEL = 'gemini-3.5-flash-lite';            // change ONLY this line when Google retires the model
+    const G_FALLBACKS = [G_DEFAULT_MODEL, 'gemini-3.5-flash'];  // tried in order when a model answers 404
+    const G_RETIRED = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    const G_HOST = 'https://generativelanguage.googleapis.com';
+    let gNote = '';
+
+    /* spaces, line breaks and stray quotes / brackets that come along with a pasted key */
+    const cleanKey = raw => String(raw || '').replace(/\s+/g, '').replace(/^[\[({<"'`]+/, '').replace(/[\])}>"'`,;]+$/, '');
+    const model = () => {
+        let m = ''; try { m = (localStorage.getItem(G_MODEL) || '').trim().replace(/^models\//, ''); } catch (e) {}
+        return !m || G_RETIRED.includes(m) ? G_DEFAULT_MODEL : m;
+    };
+    window.getGeminiKey = () => { try { return cleanKey(localStorage.getItem(G_KEY)); } catch (e) { return ''; } };
+    window.saveGeminiKey = v => { try { localStorage.setItem(G_KEY, cleanKey(v)); } catch (e) {} const i = document.getElementById('ciz-gkey'); if (i) i.value = cleanKey(v); };
+
+    const PROMPT = `You are reading a Nepali citizenship certificate (नागरिकता प्रमाणपत्र). The photo(s) show its FRONT (Nepali) and/or BACK (English). Read ONLY what is actually printed. Never guess, never invent, never reuse a value from a different field. If any part of a value is covered, stamped over, blurred or shown as X/XXX, return "" for the WHOLE field (never a partial or completed value) and add its key to "doubtful". If you can read it but are not fully sure, return your best reading and add the key to "doubtful".
+Return ONE JSON object with exactly these string keys:
+citizenshipNo: certificate number as printed, English digits, keep dashes or slashes (e.g. 33-01-72-03104)
+nameNp: full name in Devanagari exactly as printed after "नाम थर"
+fatherNp: father's name in Devanagari exactly as printed after "बाबुको नाम थर"
+gender: MALE, FEMALE or OTHER
+dobBs: date of birth in B.S. from "जन्म मिति" as yyyy/MM/dd, English digits, zero padded
+dobAd: date of birth A.D. from the back as yyyy-MM-dd (convert month names like JUL to 07)
+permDistrictNp: permanent address district in Devanagari (स्थायी बासस्थान, not the birth place)
+permDistrictEn: the same district in English
+permMuniNp: permanent address municipality / rural municipality in Devanagari without the न.पा./गा.पा. label
+permMuniEn: the same in English
+permWard: permanent address ward number, English digits
+issueDistrictNp: district of the issuing office (header "जिल्ला प्रशासन कार्यालय, ..."), Devanagari
+issueDate: issue date in B.S. from "जारी मिति" (back) as yyyy/MM/dd, English digits
+doubtful: array of the key names above that you are not fully sure about
+Output only the JSON.`;
+
+    function httpError(code, body, m) {
+        let msg = ''; try { msg = JSON.parse(body).error.message || ''; } catch (e) { msg = String(body || ''); }
+        msg = msg.slice(0, 200);
+        if (code === 404) return Object.assign(new Error(m + ': ' + msg), { gone: true });
+        if (code === 400 && /API key/i.test(msg)) return new Error('API key not valid - copy it again from aistudio.google.com/app/apikey (no spaces)');
+        if (code === 400) return new Error('Gemini rejected the request (400): ' + msg);
+        if (code === 401 || code === 403) return new Error('Key not allowed (' + code + '): ' + msg + ' - the key must be enabled for the Generative Language API (create a new key at aistudio.google.com/app/apikey)');
+        if (code === 429) return new Error('Gemini quota used up (429) - wait a minute, or use another key');
+        if (code >= 500) return new Error('Google server busy (' + code + ') - try again in a moment');
+        return new Error('Gemini error ' + code + ': ' + msg);
+    }
+
+    async function callModel(key, m, parts, json) {
+        let res;
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);
+        try {
+            res = await fetch(G_HOST + '/v1beta/models/' + m + ':generateContent', {
+                method: 'POST', signal: ctl.signal,
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+                body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0, ...(json ? { responseMimeType: 'application/json' } : {}) } }),
+            });
+        } catch (e) {
+            throw new Error(e.name === 'AbortError' ? 'Gemini took too long - check the connection and try again' : 'No internet (' + e.message + ')');
+        } finally { clearTimeout(timer); }
+        const body = await res.text();
+        if (!res.ok) throw httpError(res.status, body, m);
+        const j = JSON.parse(body), cand = (j.candidates || [])[0];
+        if (!cand) throw new Error(j.promptFeedback?.blockReason ? 'Gemini blocked the photo (' + j.promptFeedback.blockReason + ') - retake it' : 'Gemini returned no answer - try again');
+        const text = ((cand.content || {}).parts || []).filter(x => x.thought !== true).map(x => x.text || '').join('');
+        if (!text.trim()) throw new Error('Gemini returned an empty answer (' + (cand.finishReason || 'unknown') + ') - try again');
+        return text;
+    }
+
+    /* chosen model first, then the fall-backs when Google says the model is gone (404) */
+    async function call(key, parts, json = true) {
+        const first = model();
+        let gone = '';
+        for (const m of [first, ...G_FALLBACKS.filter(x => x !== first)]) {
+            try { return await callModel(key, m, parts, json); }
+            catch (e) { if (!e.gone) throw e; gone = e.message; }
+        }
+        throw new Error('No Gemini model is available for this key (' + gone + '). Change G_DEFAULT_MODEL in the page.');
+    }
+
+    const COVERED = /[xX*#_]{2,}|\?/;
+    const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    const s = v => { const t = String(v ?? '').trim(); return /^[xX\s\-.]*$/.test(t) ? '' : t; };
+
+    /* Gemini's answer -> the same fields the Cloud Vision / ML Kit parser fills, so everything after it is unchanged */
+    function toFields(j) {
+        const out = {}, hidden = [];
+        const doubt = new Set((Array.isArray(j.doubtful) ? j.doubtful : []).map(String));
+        const val = k => {
+            const t = s(j[k]);
+            if (t && COVERED.test(t)) { hidden.push(k); return ''; }   // covered / stamped: never keep a partial value
+            return t;
+        };
+        const put = (to, k, v) => { if (v) out[doubt.has(k) ? 'w_' + to : to] = v; };
+        put('name', 'nameNp', val('nameNp'));
+        put('father', 'fatherNp', val('fatherNp'));
+        put('district', 'permDistrictNp', val('permDistrictNp'));
+        const dEn = val('permDistrictEn'); if (dEn) out.enDistrict = dEn;
+        put('municipality', 'permMuniNp', val('permMuniNp'));
+        const mEn = val('permMuniEn'); if (mEn) out.enMunicipality = mEn;
+        put('ward', 'permWard', en(val('permWard')).replace(/[^0-9]/g, ''));
+        put('issueDist', 'issueDistrictNp', val('issueDistrictNp'));
+        const no = en(val('citizenshipNo')).replace(/\s/g, '');
+        if (no && !/^[0-9][0-9\/\-]*[0-9]$/.test(no)) hidden.push('citizenshipNo'); else put('num', 'citizenshipNo', no);
+        const g = val('gender').toUpperCase();
+        if (g) out.sex = g.includes('FEMALE') ? 'महिला' : g.includes('MALE') ? 'पुरुष' : 'अन्य';
+        const bs = /^(\d{4})\D+(\d{1,2})\D+(\d{1,2})$/.exec(en(val('dobBs')));
+        if (bs) { put('bsYear', 'dobBs', bs[1]); out.bsMonth = bs[2]; out.bsDay = bs[3]; }
+        const ad = /^(\d{4})\D+(\d{1,2})\D+(\d{1,2})$/.exec(en(val('dobAd')));
+        if (ad && +ad[2] >= 1 && +ad[2] <= 12) { out.adYear = ad[1]; out.adMonth = MONTHS[+ad[2] - 1]; }
+        const id = /^(\d{4})\D+(\d{1,2})\D+(\d{1,2})$/.exec(en(val('issueDate')));
+        if (id && +id[1] >= 2000 && +id[1] <= 2085 && +id[2] >= 1 && +id[2] <= 12 && +id[3] >= 1 && +id[3] <= 32)
+            put('issueDate', 'issueDate', id[1] + '/' + id[2].padStart(2, '0') + '/' + id[3].padStart(2, '0'));
+        else if (s(j.issueDate)) hidden.push('issueDate');
+        if (hidden.length) gNote = 'Gemini: कार्ड/स्टाम्पले छेकिएको वा अस्पष्ट — हातले भर्नुहोस्: ' + [...new Set(hidden)].join(', ');
+        return out;
+    }
+    window._geminiFields = toFields;   // for testing
+
+    async function readWithGemini(files, key) {
+        const parts = [{ text: PROMPT }];
+        for (const f of files) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await toJpeg(f) } });
+        const text = await call(key, parts);
+        const a = text.indexOf('{'), b = text.lastIndexOf('}');
+        if (a < 0 || b <= a) throw new Error('Gemini answered, but not with the card data - try again or retake the photo');
+        let j; try { j = JSON.parse(text.slice(a, b + 1)); } catch (e) { throw new Error('Gemini answer was not valid JSON - try again or retake the photo'); }
+        const out = toFields(j);
+        if (!Object.keys(out).length) throw new Error('Gemini could not read the card');
+        return out;
+    }
+
+    /* Gemini first; if it fails, the reader that was in place before (Cloud Vision / ML Kit / Tesseract) runs as before */
+    const previousRead = readWithVision;
+    readWithVision = async function (files, key) {
+        const gk = window.getGeminiKey();
+        if (gk) {
+            gNote = '';
+            try { return await readWithGemini(files, gk); }
+            catch (e) { gNote = 'Gemini: ' + e.message + ' — पुरानो reader प्रयोग भयो।'; }
+        }
+        return previousRead(files, key);
+    };
+    const previousFill = fillFields;
+    fillFields = function (who, p, status) {
+        previousFill(who, p, status);
+        if (gNote) { status.textContent += ' ⚠ ' + gNote; gNote = ''; }
+    };
+
+    window.testGemini = async button => {
+        const out = document.getElementById('ciz-gtest'), key = window.getGeminiKey();
+        if (!key) { out.textContent = ' पहिले key हाल्नुहोस्।'; return; }
+        out.textContent = ' जाँच हुँदै…'; button.disabled = true;
+        try { out.textContent = ' ✓ Works: ' + (await call(key, [{ text: 'Reply with the single word OK' }], false)).trim() + ' (' + model() + ')'; }
+        catch (e) { out.textContent = ' ✗ ' + e.message; }
+        button.disabled = false;
+    };
+    const box = document.getElementById('ciz-gkey'); if (box) box.value = window.getGeminiKey();
 })();
 </script>
 </body>
