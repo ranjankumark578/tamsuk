@@ -1,0 +1,89 @@
+name: build-apk
+on:
+  workflow_dispatch:
+    inputs:
+      backup_only:
+        description: 'Only make the full repo backup (skip the Android and Windows builds)'
+        type: boolean
+        default: false
+jobs:
+  android:
+    if: ${{ !inputs.backup_only }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: '8.9' }
+      - name: Arrange files for Android
+        run: |
+          mkdir -p src/main/assets src/main/java src/main/res/xml
+          cp AndroidManifest.xml src/main/
+          cp index.html src/main/assets/
+          cp MainActivity.java src/main/java/
+          echo '<paths><cache-path name="shots" path="."/></paths>' > src/main/res/xml/paths.xml
+          echo 'android.useAndroidX=true' > gradle.properties
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v6
+        with: { name: tamsuk-android-apk, path: build/outputs/apk/debug/*.apk }
+
+  windows:
+    if: ${{ !inputs.backup_only }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Use the same page as Android
+        shell: bash
+        run: cp index.html windows/
+      - name: Build
+        working-directory: windows
+        run: |
+          npm install
+          npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v6
+        with: { name: tamsuk-windows, path: windows/dist/Tamsuk-portable.exe }
+      - uses: actions/upload-artifact@v6
+        with: { name: tamsuk-windows-installer, path: windows/dist/Tamsuk-setup.exe }
+      - uses: actions/upload-artifact@v6
+        with: { name: tamsuk-store-msix, path: windows/dist/Tamsuk-store.appx }
+
+  backup:
+    needs: [android, windows]
+    if: ${{ !cancelled() }}   # save the source even when a build fails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Back up source and history
+        run: |
+          set -e
+          out="$RUNNER_TEMP/full"
+          mkdir -p "$out"
+          git fetch --all --tags --prune || true
+          # every branch, tag and commit in one file (restore: git clone repository.bundle tamsuk-restored)
+          git bundle create "$out/repository.bundle" --all
+          git bundle verify "$out/repository.bundle"
+          # the files as they are now
+          git archive --format=zip -o "$out/source.zip" HEAD
+          # a full copy of the .git folder
+          tar -czf "$out/git-folder.tar.gz" .git
+          {
+            echo "Backup of ${{ github.repository }}"
+            echo "Made:   $(date -u +'%Y-%m-%d %H:%M UTC')"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo "Commits: $(git rev-list --all --count)"
+            echo "Branches:"; git branch -a
+            echo "Tags:"; git tag
+            echo
+            echo "Restore:  git clone repository.bundle tamsuk-restored"
+          } > "$out/README.txt"
+          (cd "$out" && sha256sum repository.bundle source.zip git-folder.tar.gz > SHA256SUMS.txt)
+      - name: Add the built apps
+        uses: actions/download-artifact@v6
+        continue-on-error: true
+        with: { pattern: 'tamsuk-*', path: '${{ runner.temp }}/full/apps' }
+      - uses: actions/upload-artifact@v6
+        with: { name: 'full-backup-${{ github.run_number }}', path: '${{ runner.temp }}/full', retention-days: 90 }
