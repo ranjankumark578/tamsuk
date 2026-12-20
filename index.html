@@ -46,6 +46,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700;800&display=swap" rel="stylesheet">
     <style>
         :root {
+            --ph-w: 3.5; --ph-h: 3.5; /* printed photo size in cm (width x height) */
             --primary-color: #0f172a;
             --accent-color: #0284c7;
             --border-color: #cbd5e1;
@@ -246,8 +247,8 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         .pho-box img { display: block; width: 3.5cm; height: 4.5cm; object-fit: cover; margin-top: 6px; border: 1px solid #0f172a; }
         .pho-box img:not([src]) { display: none; }
         .pho-box button { padding: 8px 12px; margin-top: 8px; }
-        .doc-photo { position: absolute; right: 30px; top: 30px; width: 3.5cm; height: 4.5cm; object-fit: cover; border: 1px solid #0f172a; background: #fff; }
-        .a4-page.has-photo .doc-header { padding-left: calc(3.5cm + 14px); padding-right: calc(3.5cm + 14px); min-height: calc(4.5cm + 8px); display: flex; flex-direction: column; justify-content: center; }
+        .doc-photo { position: absolute; right: 30px; top: 30px; width: calc(var(--ph-w) * 1cm); height: calc(var(--ph-h) * 1cm); object-fit: cover; border: 1px solid #0f172a; background: #fff; }
+        .a4-page.has-photo .doc-header { padding-left: calc(var(--ph-w) * 1cm + 14px); padding-right: calc(var(--ph-w) * 1cm + 14px); min-height: calc(var(--ph-h) * 1cm + 8px); display: flex; flex-direction: column; justify-content: center; }
         .rn-toggle { grid-column: 1/-1; font-size: 14px; }
         .form-group input.auto-filled { background: #fef9c3; border-color: #ca8a04; }
         .form-group input.dup { background: #fee2e2 !important; border: 2px solid #dc2626 !important; }
@@ -257,7 +258,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         #ciz-page .ciz-h { font-weight: 800; font-size: 15px; border-bottom: 2px solid #0f172a; width: 100%; text-align: center; padding-bottom: 3px; }
         #ciz-page figure { margin: 0; width: 100%; text-align: center; font-size: 13px; }
         #ciz-page img { width: 100%; max-height: 300px; object-fit: contain; border: 1px solid #cbd5e1; }
-        #ciz-page figure.pp img { width: 3.5cm; height: 4.5cm; object-fit: cover; border: 1px solid #0f172a; }
+        #ciz-page figure.pp img { width: calc(var(--ph-w) * 1cm); height: calc(var(--ph-h) * 1cm); object-fit: cover; border: 1px solid #0f172a; }
         .ciz-box textarea { width: 100%; margin-top: 8px; padding: 8px; }
         .ciz-box button { padding: 8px 16px; }
 
@@ -332,7 +333,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
 
         <!-- ख) ऋणी सदस्यको विवरण -->
         <div class="section-title">ख) ऋणी सदस्यको विवरण</div>
-        <div class="pho-box"><label>ऋणीको फोटो (ऐच्छिक)<input type="file" accept="image/*" data-side="p" onchange="setPhoto(this,'b')"><img alt=""></label><button type="button" onclick="clearPhoto('b')">✕ हटाउनुहोस्</button></div>
+        <div class="pho-box"><label>ऋणीको फोटो (ऐच्छिक)<input type="file" accept="image/*" data-side="p" onchange="setPhoto(this,'b')"><img alt=""></label><button type="button" onclick="recropPhoto('b')">✂ काट्नुहोस्</button> <button type="button" onclick="clearPhoto('b')">✕ हटाउनुहोस्</button></div>
         <label class="ciz-box">Vision कुञ्जी (यही फोनमा मात्र बचत हुन्छ)<input type="password" id="ciz-key" autocomplete="off" onchange="saveKey(this.value)"></label>
         <div class="ciz-box" id="ciz-gbox">पहुँच कोड (ऋणी र जमानीकर्ता दुवैको नागरिकता — अगाडि/पछाडि — यसैले पढ्छ)
             <div id="ciz-gform"><input type="password" id="ciz-gkey" autocomplete="off" onchange="lockGeminiKey()"><button type="button" onclick="lockGeminiKey()">सुरक्षित गर्नुहोस् (Save &amp; Lock)</button></div>
@@ -438,7 +439,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
 
         <!-- घ) धनजमानीकर्ताको विवरण -->
         <div class="section-title">घ) धनजमानीकर्ताको विवरण</div>
-        <div class="pho-box"><label>जमानीकर्ताको फोटो (ऐच्छिक)<input type="file" accept="image/*" data-side="p" onchange="setPhoto(this,'g')"><img alt=""></label><button type="button" onclick="clearPhoto('g')">✕ हटाउनुहोस्</button></div>
+        <div class="pho-box"><label>जमानीकर्ताको फोटो (ऐच्छिक)<input type="file" accept="image/*" data-side="p" onchange="setPhoto(this,'g')"><img alt=""></label><button type="button" onclick="recropPhoto('g')">✂ काट्नुहोस्</button> <button type="button" onclick="clearPhoto('g')">✕ हटाउनुहोस्</button></div>
         <div class="ciz-box"><strong>जमानीकर्ताको नागरिकता स्क्यान / अपलोड</strong><div><label>अगाडिको भाग<input type="file" accept="image/*" data-side="f" onchange="scanCitizenship(this,'g')"><img alt=""></label><label>पछाडिको भाग<input type="file" accept="image/*" data-side="b" onchange="scanCitizenship(this,'g')"><img alt=""></label></div><button type="button" onclick="pasteAndFill(this,'g')">📋 पेस्ट गरेर भर्नुहोस्</button><p><button type="button" onclick="openInLens(this,'g','f')">अगाडि Lens मा</button> <button type="button" onclick="openInLens(this,'g','b')">पछाडि Lens मा</button> <button type="button" class="ciz-fill" style="display:none" onclick="fillFromText(this,'g')"></button> <button type="button" onclick="pasteAndFill(this,'g')">पेस्ट गरी भर्नुहोस्</button></p><textarea rows="4" placeholder="Lens बाट कपी गरेको पाठ"></textarea><p class="ciz-status" role="status"></p></div>
         <div class="form-group">
             <label>जमानीकर्ताको पुरा नाम</label>
@@ -1464,12 +1465,192 @@ async function pasteAndFill(button, who) {
     }
 }
 
+var photoOrig = {};
 function setPhoto(input, who) {
-    const slot = who + 'p', img = input.parentElement.querySelector('img'), f = input.files && input.files[0];
+    const f = input.files && input.files[0];
+    if (!f) { applyPhoto(input, who, null); return; }
+    openPhotoCrop(f).then(cropped => applyPhoto(input, who, cropped || f, f));
+}
+function applyPhoto(input, who, file, orig) {
+    const slot = who + 'p', img = input.parentElement.querySelector('img');
     if (cizImages[slot]) { URL.revokeObjectURL(cizImages[slot].url); delete cizImages[slot]; }
-    if (f) { const url = URL.createObjectURL(f); cizImages[slot] = { file: f, url }; img.src = url; }
-    else img.removeAttribute('src');
+    if (file) { const url = URL.createObjectURL(file); cizImages[slot] = { file, url }; img.src = url; photoOrig[who] = orig || file; }
+    else { img.removeAttribute('src'); delete photoOrig[who]; }
     renderCopies();
+}
+function recropPhoto(who) {
+    const src = photoOrig[who] || (cizImages[who + 'p'] && cizImages[who + 'p'].file);
+    const input = document.querySelector(".pho-box input[onchange*=\"'" + who + "'\"]");
+    if (!src || !input) return;
+    openPhotoCrop(src).then(cropped => { if (cropped) applyPhoto(input, who, cropped, src); });
+}
+/* Gallery-style crop for the debtor / guarantor passport photo only: free frame with edge + corner handles, thirds grid,
+   pinch / wheel zoom and drag to move the picture, shape chips. Resolves to a cropped File, or null to keep the photo as it is. */
+function openPhotoCrop(file) {
+    return new Promise(resolve => {
+        const url = URL.createObjectURL(file);
+        const cs = getComputedStyle(document.documentElement);
+        const PW = parseFloat(cs.getPropertyValue('--ph-w')) || 3.5, PH = parseFloat(cs.getPropertyValue('--ph-h')) || 3.5;
+        const shapes = [['मुक्त', 0], ['छाप्ने नाप', PW / PH], ['1:1', 1], ['4:5', 4 / 5], ['3:4', 3 / 4]];
+        let AR = PW / PH;
+        const ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column;font-family:inherit;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none';
+        ov.innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;gap:8px">' +
+            '<button type="button" class="pc-cancel" style="background:none;border:0;color:#fff;font-size:15px;padding:8px">✕ रद्द</button>' +
+            '<button type="button" class="pc-undo" style="background:none;border:0;color:#fff;font-size:20px;padding:8px">↶</button>' +
+            '<button type="button" class="pc-redo" style="background:none;border:0;color:#fff;font-size:20px;padding:8px">↷</button>' +
+            '<button type="button" class="pc-reset" style="background:none;border:0;color:#fff;font-size:15px;padding:8px">↺ रिसेट</button>' +
+            '<button type="button" class="pc-ok" style="background:none;border:0;color:#60a5fa;font-weight:bold;font-size:16px;padding:8px">सेभ</button></div>' +
+            '<div class="pc-stage" style="position:relative;flex:1;overflow:hidden;touch-action:none"><img class="pc-img" alt="" draggable="false" style="position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;pointer-events:none">' +
+            '<div class="pc-box" style="position:absolute;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.6);pointer-events:none;' +
+            'background-image:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));' +
+            'background-size:1px 100%,1px 100%,100% 1px,100% 1px;background-repeat:no-repeat;background-position:33.33% 0,66.66% 0,0 33.33%,0 66.66%"></div></div>' +
+            '<div class="pc-chips" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:12px 8px 16px"></div>';
+        document.body.append(ov);
+        const stage = ov.querySelector('.pc-stage'), img = ov.querySelector('.pc-img'), box = ov.querySelector('.pc-box'), chips = ov.querySelector('.pc-chips');
+        let SW = 0, SH = 0, iw = 0, ih = 0, s0 = 1, s = 1, tx = 0, ty = 0;
+        let R = { l: 0, t: 0, r: 0, b: 0 };
+        const MIN = 48;
+        const bounds = () => ({ l: tx, t: ty, r: tx + iw * s, b: ty + ih * s });
+        const draw = () => {
+            img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')';
+            box.style.left = R.l + 'px'; box.style.top = R.t + 'px'; box.style.width = (R.r - R.l) + 'px'; box.style.height = (R.b - R.t) + 'px';
+        };
+        const fitRect = () => {                         /* keep the frame inside the picture */
+            const B = bounds();
+            R.l = Math.max(R.l, B.l); R.t = Math.max(R.t, B.t); R.r = Math.min(R.r, B.r); R.b = Math.min(R.b, B.b);
+            if (R.r - R.l < MIN) R.r = Math.min(B.r, R.l + MIN), R.l = Math.max(B.l, R.r - MIN);
+            if (R.b - R.t < MIN) R.b = Math.min(B.b, R.t + MIN), R.t = Math.max(B.t, R.b - MIN);
+        };
+        const clampPan = () => {                        /* the picture must keep covering the frame */
+            tx = Math.min(tx, R.l); tx = Math.max(tx, R.r - iw * s);
+            ty = Math.min(ty, R.t); ty = Math.max(ty, R.b - ih * s);
+        };
+        const startRect = () => {
+            const B = bounds(), bw = B.r - B.l, bh = B.b - B.t;
+            let w = bw * 0.85, h = bh * 0.85;
+            if (AR) { if (w / h > AR) w = h * AR; else h = w / AR; }
+            const cx = (B.l + B.r) / 2, cy = (B.t + B.b) / 2;
+            R = { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 };
+        };
+        const reset = () => { s = s0; tx = (SW - iw * s) / 2; ty = (SH - ih * s) / 2; startRect(); draw(); };
+        const applyShape = () => {                      /* re-shape the current frame around its centre */
+            if (!AR) return;
+            const B = bounds(), cx = (R.l + R.r) / 2, cy = (R.t + R.b) / 2;
+            let w = R.r - R.l, h = R.b - R.t;
+            if (w / h > AR) w = h * AR; else h = w / AR;
+            const maxW = Math.min(B.r - B.l, (B.b - B.t) * AR);
+            if (w > maxW) { w = maxW; h = w / AR; }
+            let l = cx - w / 2, t = cy - h / 2;
+            l = Math.max(B.l, Math.min(l, B.r - w)); t = Math.max(B.t, Math.min(t, B.b - h));
+            R = { l, t, r: l + w, b: t + h };
+        };
+        shapes.forEach(([label, ar]) => {
+            const c = document.createElement('button'); c.type = 'button'; c.textContent = label; c.dataset.ar = ar;
+            c.style.cssText = 'border-radius:16px;padding:7px 14px;font-size:14px;border:1px solid #888;background:transparent;color:#fff';
+            c.onclick = () => { AR = ar; mark(); applyShape(); draw(); commit(); };
+            chips.append(c);
+        });
+        const mark = () => chips.querySelectorAll('button').forEach(c => { const on = Math.abs(parseFloat(c.dataset.ar) - AR) < 1e-6; c.style.background = on ? '#fff' : 'transparent'; c.style.color = on ? '#000' : '#fff'; });
+        /* undo / redo of every frame move, resize, zoom, pan, shape change and reset */
+        const hist = []; let hp = -1, wt = 0;
+        const snap = () => JSON.stringify({ s, tx, ty, R, AR });
+        const btns = () => {
+            const u = ov.querySelector('.pc-undo'), r = ov.querySelector('.pc-redo');
+            u.style.opacity = hp > 0 ? 1 : .3; r.style.opacity = hp < hist.length - 1 ? 1 : .3;
+        };
+        const commit = () => { const n = snap(); if (hist[hp] === n) return; hist.length = hp + 1; hist.push(n); hp = hist.length - 1; btns(); };
+        const goto = i => {
+            if (i < 0 || i >= hist.length) return; hp = i;
+            const o = JSON.parse(hist[i]); s = o.s; tx = o.tx; ty = o.ty; R = o.R; AR = o.AR; mark(); draw(); btns();
+        };
+        const done = v => { clearTimeout(wt); URL.revokeObjectURL(url); ov.remove(); resolve(v); };
+        img.onload = () => {
+            iw = img.naturalWidth; ih = img.naturalHeight; img.style.width = iw + 'px'; img.style.height = ih + 'px';
+            const r = stage.getBoundingClientRect(); SW = r.width; SH = r.height;
+            s0 = Math.min(SW / iw, SH / ih); mark(); reset(); commit();
+        };
+        img.onerror = () => done(null);
+        img.src = url;
+
+        /* ---- touch / mouse ---- */
+        const pts = new Map(); let mode = null, g = null;
+        const pos = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+        const hit = p => {
+            const E = 26, nearL = Math.abs(p.x - R.l) < E, nearR = Math.abs(p.x - R.r) < E, nearT = Math.abs(p.y - R.t) < E, nearB = Math.abs(p.y - R.b) < E;
+            const inX = p.x > R.l - E && p.x < R.r + E, inY = p.y > R.t - E && p.y < R.b + E;
+            const h = (nearL && inY ? 'l' : nearR && inY ? 'r' : '') , v = (nearT && inX ? 't' : nearB && inX ? 'b' : '');
+            if (h || v) return { type: 'size', h, v };
+            if (p.x > R.l && p.x < R.r && p.y > R.t && p.y < R.b) return { type: 'move' };
+            return { type: 'pan' };
+        };
+        const resize = p => {
+            const B = bounds(), o = g.R0; let { l, t, r, b } = o;
+            const hh = g.h, vv = g.v;
+            if (!AR) {
+                if (hh === 'l') l = Math.min(p.x, o.r - MIN); if (hh === 'r') r = Math.max(p.x, o.l + MIN);
+                if (vv === 't') t = Math.min(p.y, o.b - MIN); if (vv === 'b') b = Math.max(p.y, o.t + MIN);
+                l = Math.max(l, B.l); r = Math.min(r, B.r); t = Math.max(t, B.t); b = Math.min(b, B.b);
+            } else {
+                const ax = hh === 'l' ? o.r : hh === 'r' ? o.l : (o.l + o.r) / 2, ay = vv === 't' ? o.b : vv === 'b' ? o.t : (o.t + o.b) / 2;
+                const sx = hh === 'l' ? -1 : 1, sy = vv === 't' ? -1 : 1;
+                let w;
+                if (hh && vv) w = Math.max((p.x - ax) * sx, (p.y - ay) * sy * AR);
+                else if (hh) w = (p.x - ax) * sx; else w = (p.y - ay) * sy * AR;
+                /* room available from the anchor */
+                const roomX = hh ? (hh === 'l' ? ax - B.l : B.r - ax) : 2 * Math.min(ax - B.l, B.r - ax);
+                const roomY = vv ? (vv === 't' ? ay - B.t : B.b - ay) : 2 * Math.min(ay - B.t, B.b - ay);
+                w = Math.max(MIN, Math.min(w, roomX, roomY * AR)); const h = w / AR;
+                if (hh) { l = hh === 'l' ? ax - w : ax; r = hh === 'l' ? ax : ax + w; } else { l = ax - w / 2; r = ax + w / 2; }
+                if (vv) { t = vv === 't' ? ay - h : ay; b = vv === 't' ? ay : ay + h; } else { t = ay - h / 2; b = ay + h / 2; }
+            }
+            R = { l, t, r, b };
+        };
+        const begin = () => {
+            const a = [...pts.values()];
+            if (a.length >= 2) { const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); mode = 'pinch'; g = { d, s, tx, ty, cx: (a[0].x + a[1].x) / 2, cy: (a[0].y + a[1].y) / 2 }; }
+            else if (a.length === 1) { const h = hit(a[0]); mode = h.type; g = { x: a[0].x, y: a[0].y, R0: { ...R }, tx, ty, h: h.h, v: h.v }; }
+            else mode = null;
+        };
+        stage.addEventListener('pointerdown', e => { pts.set(e.pointerId, pos(e)); try { stage.setPointerCapture(e.pointerId); } catch (_) {} begin(); e.preventDefault(); });
+        stage.addEventListener('pointermove', e => {
+            if (!pts.has(e.pointerId)) return; const p = pos(e); pts.set(e.pointerId, p); if (!mode) return;
+            if (mode === 'pinch') {
+                const a = [...pts.values()]; if (a.length < 2) return;
+                const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), cx = (a[0].x + a[1].x) / 2, cy = (a[0].y + a[1].y) / 2;
+                const ns = Math.max(s0, Math.min(s0 * 8, g.s * d / g.d)), k = ns / g.s;
+                s = ns; tx = cx - (g.cx - g.tx) * k; ty = cy - (g.cy - g.ty) * k;
+                clampPan(); fitRect(); draw();
+            } else if (mode === 'move') {
+                const dx = p.x - g.x, dy = p.y - g.y, B = bounds(), w = g.R0.r - g.R0.l, h = g.R0.b - g.R0.t;
+                const l = Math.max(B.l, Math.min(g.R0.l + dx, B.r - w)), t = Math.max(B.t, Math.min(g.R0.t + dy, B.b - h));
+                R = { l, t, r: l + w, b: t + h }; draw();
+            } else if (mode === 'size') { resize(p); draw(); }
+            else if (mode === 'pan') { tx = g.tx + p.x - g.x; ty = g.ty + p.y - g.y; clampPan(); draw(); }
+            e.preventDefault();
+        });
+        const end = e => { pts.delete(e.pointerId); begin(); commit(); };
+        stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+        stage.addEventListener('wheel', e => {
+            e.preventDefault(); const p = pos(e), ns = Math.max(s0, Math.min(s0 * 8, s * (e.deltaY < 0 ? 1.12 : 1 / 1.12))), k = ns / s;
+            tx = p.x - (p.x - tx) * k; ty = p.y - (p.y - ty) * k; s = ns; clampPan(); fitRect(); draw();
+            clearTimeout(wt); wt = setTimeout(commit, 300);
+        }, { passive: false });
+
+        ov.querySelector('.pc-cancel').onclick = () => done(null);
+        ov.querySelector('.pc-reset').onclick = () => { reset(); commit(); };
+        ov.querySelector('.pc-undo').onclick = () => goto(hp - 1);
+        ov.querySelector('.pc-redo').onclick = () => goto(hp + 1);
+        ov.querySelector('.pc-ok').onclick = () => {
+            const sx = (R.l - tx) / s, sy = (R.t - ty) / s, sw = (R.r - R.l) / s, sh = (R.b - R.t) / s;
+            const scale = Math.min(1, 1200 / Math.max(sw, sh));
+            const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
+            const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+            x.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+            c.toBlob(bl => done(bl ? new File([bl], 'photo.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.92);
+        };
+    });
 }
 function clearPhoto(who) {
     const input = document.querySelector(".pho-box input[onchange*=\"'" + who + "'\"]");
@@ -1999,6 +2180,61 @@ if (!window.AndroidOCR) {
     /* print goes straight to the chosen printer */
     window.print = () => window.WinScan.print($('win-printer').value);
     refresh();
+})();
+</script>
+<script>
+/* Windows app: camera capture, like the phone's picker offers "camera". Works for the debtor / guarantor photo and the citizenship front / back.
+   The shot goes through the same path as a chosen file (photo -> crop dialog; citizenship -> read, fill, preview, print copy). */
+(function () {
+    if (!window.WinScan || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    function openCamera() {
+        return new Promise((resolve, reject) => {
+            let stream = null;
+            const ov = document.createElement('div');
+            ov.style.cssText = 'position:fixed;inset:0;z-index:99998;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;color:#fff;font-family:inherit';
+            ov.innerHTML = '<select class="cm-dev" style="max-width:90vw;padding:6px"></select><video autoplay playsinline muted style="max-width:94vw;max-height:70vh;background:#111"></video>' +
+                '<div><button type="button" class="cm-shot" style="padding:10px 18px;background:#16a34a;color:#fff;font-weight:bold">📷 फोटो खिच्नुहोस्</button> <button type="button" class="cm-x" style="padding:10px 18px">✕ रद्द</button></div><div class="cm-msg"></div>';
+            document.body.append(ov);
+            const video = ov.querySelector('video'), sel = ov.querySelector('.cm-dev'), msg = ov.querySelector('.cm-msg');
+            const stop = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+            const close = v => { stop(); ov.remove(); resolve(v); };
+            const start = async id => {
+                stop();
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ width: { ideal: 1920 }, height: { ideal: 1080 } }, id ? { deviceId: { exact: id } } : {}) });
+                    video.srcObject = stream;
+                    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+                    if (!sel.options.length) list.forEach((d, i) => sel.add(new Option(d.label || 'Camera ' + (i + 1), d.deviceId)));
+                    sel.style.display = list.length > 1 ? '' : 'none';
+                    const cur = stream.getVideoTracks()[0].getSettings().deviceId; if (cur) sel.value = cur;
+                } catch (e) { msg.textContent = 'क्यामेरा खुलेन — ' + (e.message || e) + ' (Windows Settings > Privacy > Camera जाँच्नुहोस्)'; }
+            };
+            sel.onchange = () => start(sel.value);
+            ov.querySelector('.cm-x').onclick = () => close(null);
+            ov.querySelector('.cm-shot').onclick = () => {
+                if (!video.videoWidth) return;
+                const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
+                c.getContext('2d').drawImage(video, 0, 0);
+                c.toBlob(b => close(b), 'image/jpeg', 0.92);
+            };
+            start('');
+        });
+    }
+    document.querySelectorAll('.ciz-box input[type=file][data-side], .pho-box input[type=file]').forEach(input => {
+        const attr = input.getAttribute('onchange') || '', who = /'g'/.test(attr) ? 'g' : 'b', side = input.dataset.side;
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.textContent = '📷 क्यामेरा';
+        btn.onclick = async () => {
+            const blob = await openCamera(); if (!blob) return;
+            const dt = new DataTransfer();
+            dt.items.add(new File([blob], (who === 'g' ? 'guarantor-' : 'borrower-') + side + '.jpg', { type: 'image/jpeg' }));
+            input.files = dt.files;
+            if (input.closest('.ciz-box')) { const inc = document.getElementById('ciz-include'); if (inc && !inc.checked) inc.checked = true; }
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        const host = input.closest('.pho-box') ? input.parentElement : input.parentElement;
+        host.after(btn);
+    });
 })();
 </script>
 <script>
