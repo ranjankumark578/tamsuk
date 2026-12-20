@@ -22,7 +22,7 @@ jobs:
           cp AndroidManifest.xml src/main/
           cp index.html src/main/assets/
           cp MainActivity.java src/main/java/
-          cp -r res/. src/main/res/
+          if [ -d res ]; then cp -r res/. src/main/res/; fi
           echo '<paths><cache-path name="shots" path="."/></paths>' > src/main/res/xml/paths.xml
           echo 'android.useAndroidX=true' > gradle.properties
           # if the icon files were not uploaded to the repo, build without the custom icon instead of failing
