@@ -2776,6 +2776,24 @@ if (!window.AndroidOCR) {
         showGeminiState();
         out.textContent = ' ✓ Works — कोड सुरक्षित र लुकाइयो';
     };
+    /* change the saved code: tap twice (no pop-up, so it behaves the same on the phone and the PC) */
+    let chTimer = 0;
+    window.changeGeminiKey = async () => {
+        const btn = document.getElementById('ciz-gchange'), out = document.getElementById('ciz-gtest');
+        if (cleanKey(G_BUILT_IN_KEY)) { if (out) out.textContent = ' यो कोड एपमै बनाइएको छ — बदल्न मिल्दैन।'; return; }
+        if (btn && !btn.dataset.sure) {
+            btn.dataset.sure = '1'; btn.textContent = '⚠ पक्का? फेरि थिच्नुहोस्';
+            chTimer = setTimeout(() => { delete btn.dataset.sure; btn.textContent = '✎ कोड बदल्नुहोस्'; }, 4000);
+            return;
+        }
+        clearTimeout(chTimer);
+        mem = ''; try { localStorage.removeItem(G_KEY); } catch (e) {}
+        try { await idbSet(''); } catch (e) {}
+        if (btn) { delete btn.dataset.sure; btn.textContent = '✎ कोड बदल्नुहोस्'; }
+        showGeminiState();
+        if (out) out.textContent = ' पुरानो कोड हट्यो — नयाँ कोड हाल्नुहोस्।';
+        const inp = document.getElementById('ciz-gkey'); if (inp) inp.focus();
+    };
     window.saveGeminiKey = window.lockGeminiKey;   // old name, same safe path
     /* if one copy was wiped, bring it back from the other */
     (async () => {
