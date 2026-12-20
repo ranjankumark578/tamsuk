@@ -1032,6 +1032,8 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
             document.querySelectorAll('.form-grid > div').forEach(group => {
                 const input = group.querySelector('input');
                 const line = document.createElement('div');
+                /* upload boxes and the access-code box have no label/value to list: skip them (they used to crash Generate once a name was filled) */
+                if (input && (input.type === 'file' || input.type === 'password' || input.type === 'checkbox' || !group.querySelector('label') || !input.id)) return;
                 if (!input) {
                     line.className = 'history-heading';
                     line.textContent = group.textContent;
