@@ -3183,18 +3183,30 @@ Output only the JSON.`;
     join.before(btn); document.body.append(pick);
     pick.onchange = async () => {
         const file = pick.files[0]; if (!file) return;
+        const say = t => $('ls-msg').textContent = t;
+        say('QR पढ्दै…');
         try {
             await load('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR');
-            const bmp = await createImageBitmap(file);
-            const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
-            const c = document.createElement('canvas');
-            c.width = bmp.width * k; c.height = bmp.height * k;
-            const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, c.width, c.height);
-            const hit = jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
-            if (!hit) throw new Error();
-            $('ls-join-id').value = hit.data;
+        } catch (e) { say('QR reader लोड भएन। इन्टरनेट जाँच्नुहोस्।'); pick.value = ''; return; }
+        try {
+            const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+            let code = '';
+            /* a photo of a screen often reads at one size and not another: try several, plus centre crops */
+            for (const crop of [1, 0.7, 0.45]) {
+                for (const size of [800, 500, 350, 1200, 1600]) {
+                    const w = bmp.width * crop, h = bmp.height * crop, k = Math.min(1, size / Math.max(w, h));
+                    c.width = Math.round(w * k); c.height = Math.round(h * k);
+                    g.drawImage(bmp, (bmp.width - w) / 2, (bmp.height - h) / 2, w, h, 0, 0, c.width, c.height);
+                    const hit = jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+                    if (hit && hit.data) { code = hit.data; break; }
+                }
+                if (code) break;
+            }
+            if (!code) throw new Error();
+            $('ls-join-id').value = code;
             join.click();
-        } catch (e) { $('ls-msg').textContent = 'QR पढ्न सकिएन। फेरि फोटो खिच्नुहोस् वा कोड हाल्नुहोस्।'; }
+        } catch (e) { say('QR पढ्न सकिएन। अर्को device को स्क्रिनको QR बीचमा पारेर अलि टाढाबाट सिधा फोटो खिच्नुहोस्।'); }
         pick.value = '';
     };
 })();
