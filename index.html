@@ -293,7 +293,7 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
 
     <div class="form-grid">
 
-        <label class="rn-toggle"><input type="checkbox" id="rn-on" checked> English अक्षर र अङ्क आफैं नेपालीमा बदल्ने (ram → रम, raam → राम, 2083 → २०८३)</label>
+        <label class="rn-toggle"><input type="checkbox" id="rn-on" checked> अंग्रेजी अङ्क आफैं नेपालीमा बदल्ने</label>
         <!-- क) संस्थाको विवरण -->
         <div class="section-title">क) संस्थाको विवरण</div>
         <div class="form-group">
@@ -2536,7 +2536,7 @@ async function trimScan(blob) {
   <button type="button" id="ls-join">Join</button><button type="button" id="ls-stop">Stop</button>
   <button type="button" id="ls-allow" hidden>✅ यो device लाई अनुमति दिनुहोस्</button>
   <label style="display:block;margin:6px 0"><input type="checkbox" id="ls-awake" checked style="width:auto;margin-right:6px">Sync चलिरहँदा स्क्रिन बन्द नहोस् (background मा बिच्चिन नदिन)</label>
-  <p id="ls-msg" role="status">Join गर्ने device को फारम host को विवरणले बदलिन्छ।</p>
+  <p id="ls-msg" role="status">जोड्दा खाली विवरण/फोटोले भरिएको हटाउँदैन। दुवैमा फरक भए host को रहन्छ।</p>
   <details><summary>TURN server (optional)</summary>
     <input id="ls-turn-url" placeholder="turn:host:3478"><input id="ls-turn-user" placeholder="username"><input id="ls-turn-pass" type="password" placeholder="password">
   </details>
@@ -2575,12 +2575,12 @@ async function trimScan(blob) {
 
     function send(msg) { if (conn && conn.open) conn.send(msg); }
 
-    async function sendKey(key, value) {
-        if (!key.startsWith('p:')) return send({ type: 'FIELD_UPDATE', payload: { key, v: ver[key] || 0, value } });
+    async function sendKey(key, value, full) {
+        if (!key.startsWith('p:')) return send({ type: 'FIELD_UPDATE', payload: { key, v: ver[key] || 0, value, full } });
         const file = cizImages[key.slice(2)]?.file;
         if (file && file.size > MAX_PHOTO) return status('Connected', 'फोटो 8 MB भन्दा ठूलो छ, पठाइएन।');
         /* PeerJS splits large binary messages into chunks itself */
-        send({ type: 'DOC_UPDATE', payload: { key, v: ver[key] || 0, data: file ? await file.arrayBuffer() : null, mime: file?.type } });
+        send({ type: 'DOC_UPDATE', payload: { key, v: ver[key] || 0, full, data: file ? await file.arrayBuffer() : null, mime: file?.type } });
     }
 
     /* note local changes (typing, scanning, Clear All, History → Open) and send them */
@@ -2595,9 +2595,30 @@ async function trimScan(blob) {
         }
     }
 
+    /* empty (or the form's built-in default) = nothing worth keeping */
+    function blank(key, value) {
+        if (key.startsWith('p:')) return !value;
+        if (key === 'include' || value === undefined) return false;
+        const v = JSON.parse(value);
+        if (key.startsWith('t:')) return !v;
+        const el = fields().find(e => e.id === key.slice(2));
+        return !v[0] || v[0] === el?.defaultValue;
+    }
+
     function apply(type, p, force) {
         scan();   // register unsent local edits first
         const mine = ver[p.key] || 0;
+        /* while connecting (full state), an empty value never replaces a filled detail or photo */
+        if (p.full) {
+            const here = snapshot()[p.key];
+            const noneThere = type === 'DOC_UPDATE' ? !p.data : blank(p.key, p.value);
+            if (noneThere && !blank(p.key, here)) {
+                ver[p.key] = Math.max(mine, p.v) + 1;
+                sendKey(p.key, here);          // give ours to the other device
+                return;
+            }
+            if (!noneThere && blank(p.key, here)) force = true;
+        }
         /* newer version wins; on a tie the host wins */
         if (!force && (p.v < mine || (p.v === mine && role === 'host'))) return;
         isApplyingRemoteUpdate = true;
@@ -2637,7 +2658,7 @@ async function trimScan(blob) {
 
     async function sendState() {
         scan();
-        for (const [key, value] of Object.entries(snapshot())) await sendKey(key, value);
+        for (const [key, value] of Object.entries(snapshot())) await sendKey(key, value, true);
         send({ type: 'STATE_SYNC', payload: 'done' });
     }
 
@@ -3089,63 +3110,15 @@ Output only the JSON.`;
 })();
 </script>
 <script>
-/* ═══ English → नेपाली typing ═══ */
-/* Roman -> Nepali (Devanagari) typing */
-const RN = (() => {
-    const CONS = { ksh:'क्ष', chh:'छ', kh:'ख', gh:'घ', ng:'ङ', ch:'च', jh:'झ', Th:'ठ', Dh:'ढ', th:'थ', dh:'ध', ph:'फ', bh:'भ', sh:'श', Sh:'ष', gy:'ज्ञ', tr:'त्र',
-        k:'क', g:'ग', c:'क', j:'ज', T:'ट', D:'ड', N:'ण', t:'त', d:'द', n:'न', p:'प', f:'फ', b:'ब', m:'म', y:'य', r:'र', l:'ल', w:'व', v:'व', s:'स', h:'ह', z:'ज', q:'क' };
-    const MATRA = { aa:'ा', ai:'ै', au:'ौ', ee:'ी', ii:'ी', oo:'ू', uu:'ू', a:'', i:'ि', u:'ु', e:'े', o:'ो', A:'ा', I:'ी', U:'ू' };
-    const VOWEL = { aa:'आ', ai:'ऐ', au:'औ', ee:'ई', ii:'ई', oo:'ऊ', uu:'ऊ', a:'अ', i:'इ', u:'उ', e:'ए', o:'ओ', A:'आ', I:'ई', U:'ऊ' };
-    const MARK = { M:'ं', H:'ः' };
-    const HAL = '्';
-    return function translit(word) {
-        let out = '', pend = false, i = 0;
-        const w = word.replace(/^[A-Z]/, c => c.toLowerCase());   // a capital that starts a word is just a capital
-        while (i < w.length) {
-            let hit = null;
-            for (const n of [3, 2, 1]) { const s = w.substr(i, n); if (s.length === n && CONS[s]) { hit = [s, n]; break; } }
-            if (hit) { if (pend) out += HAL; out += CONS[hit[0]]; pend = true; i += hit[1]; continue; }
-            for (const n of [2, 1]) { const s = w.substr(i, n); if (s.length === n && MATRA[s] !== undefined) { out += pend ? MATRA[s] : VOWEL[s]; pend = false; i += n; hit = true; break; } }
-            if (hit) continue;
-            const c = w[i];
-            if (MARK[c]) { out += MARK[c]; pend = false; } else { out += c; pend = false; }
-            i++;
-        }
-        return out;
-    };
-})();
-
+/* Digits typed in a text box turn into Nepali digits; letters stay as typed */
 (function () {
-    /* Typing English letters in a text box turns them into Nepali; numbers, dates and IDs are left alone */
-    const SKIP = /^in_(reg_num|reg_date|pan_num|borrower_id|borrower_age|ward|citizen_num|citizen_date|loan_amount_num|interest_rate|g_age|g_ward|g_citizen_num|g_citizen_date|year|month|day|count|witness_age)$/;
-    const on = () => { const c = document.getElementById('rn-on'); return !c || c.checked; };
-    const isField = el => el && el.matches && el.matches('.form-group input[type=text]') && on();
-    const ok = el => isField(el) && !SKIP.test(el.id);
     const nd = t => t.replace(/[0-9]/g, d => '०१२३४५६७८९'[d]);
-    const conv = v => nd(v.replace(/[A-Za-z]+/g, RN));
-    const st = el => el._rn || (el._rn = { pre: el.value, buf: '', shown: el.value });
-    try { const c = document.getElementById('rn-on'); if (c) { c.checked = localStorage.getItem('tamsuk_roman') !== '0'; c.onchange = () => { try { localStorage.setItem('tamsuk_roman', c.checked ? '1' : '0'); } catch (e) {} }; } } catch (e) {}
-    document.addEventListener('focusin', e => { if (ok(e.target)) e.target._rn = { pre: e.target.value, buf: '', shown: e.target.value }; });
-    document.addEventListener('focusout', e => { if (e.target._rn) e.target._rn = null; });
+    const c = document.getElementById('rn-on');
+    try { if (c) { c.checked = localStorage.getItem('tamsuk_roman') !== '0'; c.onchange = () => { try { localStorage.setItem('tamsuk_roman', c.checked ? '1' : '0'); } catch (e) {} }; } } catch (e) {}
     document.addEventListener('input', e => {
         const el = e.target;
-        if (isField(el) && SKIP.test(el.id)) {                 // numbers, dates, IDs: only the digits change
-            if (/[0-9]/.test(el.value)) { const p = el.selectionStart; el.value = nd(el.value); try { el.setSelectionRange(p, p); } catch (x) {} }
-            return;
-        }
-        if (!ok(el)) return;
-        const s = st(el), v = el.value;
-        if (v !== s.shown) {
-            if (v.startsWith(s.shown)) {                       // typed or pasted at the end
-                for (const ch of v.slice(s.shown.length)) {
-                    if (/[A-Za-z]/.test(ch)) s.buf += ch; else { s.pre += RN(s.buf) + nd(ch); s.buf = ''; }
-                }
-            } else if (s.shown.startsWith(v)) {                // backspace at the end
-                if (s.buf) s.buf = s.buf.slice(0, -1); else s.pre = v;
-            } else { s.pre = conv(v); s.buf = ''; }            // edit in the middle
-            s.shown = s.pre + RN(s.buf);
-            if (el.value !== s.shown) { el.value = s.shown; try { el.setSelectionRange(s.shown.length, s.shown.length); } catch (x) {} }
-        }
+        if ((c && !c.checked) || !el.matches || !el.matches('.form-group input[type=text]') || !/[0-9]/.test(el.value)) return;
+        const p = el.selectionStart; el.value = nd(el.value); try { el.setSelectionRange(p, p); } catch (x) {}
     }, true);
 })();
 
