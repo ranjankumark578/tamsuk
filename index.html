@@ -3142,5 +3142,62 @@ Output only the JSON.`;
     };
 })();
 </script>
+<!-- ═══ Sync QR add-on: paste AFTER the Live Sync block ═══ -->
+<style>#ls-qr img{display:block;width:220px;max-width:100%;margin:6px auto}</style>
+<script>
+(function () {
+    const $ = id => document.getElementById(id);
+    const idEl = $('ls-id'), box = $('ls-code'), join = $('ls-join');
+    if (!idEl || !box || !join) return;
+    const load = (src, name) => window[name] ? Promise.resolve() : new Promise((ok, fail) => {
+        const s = document.createElement('script');
+        s.src = src; s.onload = ok; s.onerror = () => { s.remove(); fail(); };
+        document.head.append(s);
+    });
+
+    /* host: QR first, typed code kept as a fallback */
+    const qrBox = document.createElement('div'); qrBox.id = 'ls-qr';
+    const more = document.createElement('details');
+    more.innerHTML = '<summary>कोड देखाउनुहोस्</summary>';
+    more.append(...box.childNodes);
+    box.append(qrBox, more);
+    new MutationObserver(async () => {
+        const code = idEl.textContent.trim();
+        qrBox.textContent = ''; more.open = false;
+        if (!code) return;
+        try {
+            await load('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', 'qrcode');
+            if (code !== idEl.textContent.trim()) return;
+            const q = qrcode(0, 'M'); q.addData(code); q.make();
+            const img = new Image(); img.src = q.createDataURL(8, 32); img.alt = 'Sync QR';
+            qrBox.replaceChildren(img);
+        } catch (e) { more.open = true; }
+    }).observe(idEl, { childList: true });
+
+    /* other device: photograph the QR to join */
+    const pick = document.createElement('input');
+    pick.type = 'file'; pick.accept = 'image/*'; pick.setAttribute('capture', 'environment'); pick.hidden = true;
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.textContent = '📷 QR scan';
+    btn.onclick = () => pick.click();
+    join.before(btn); document.body.append(pick);
+    pick.onchange = async () => {
+        const file = pick.files[0]; if (!file) return;
+        try {
+            await load('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR');
+            const bmp = await createImageBitmap(file);
+            const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+            const c = document.createElement('canvas');
+            c.width = bmp.width * k; c.height = bmp.height * k;
+            const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, c.width, c.height);
+            const hit = jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+            if (!hit) throw new Error();
+            $('ls-join-id').value = hit.data;
+            join.click();
+        } catch (e) { $('ls-msg').textContent = 'QR पढ्न सकिएन। फेरि फोटो खिच्नुहोस् वा कोड हाल्नुहोस्।'; }
+        pick.value = '';
+    };
+})();
+</script>
 </body>
 </html>
