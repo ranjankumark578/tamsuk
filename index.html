@@ -253,12 +253,14 @@ if (window.WinScan && WinScan.ocr && !window.AndroidOCR) {
         .form-group input.auto-filled { background: #fef9c3; border-color: #ca8a04; }
         .form-group input.dup { background: #fee2e2 !important; border: 2px solid #dc2626 !important; }
         #dup-name-error { color: #dc2626; font-weight: 600; margin-top: 6px; }
-        #ciz-page > div { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-        #ciz-page .ciz-col { display: flex; flex-direction: column; gap: 10px; align-items: center; }
-        #ciz-page .ciz-h { font-weight: 800; font-size: 15px; border-bottom: 2px solid #0f172a; width: 100%; text-align: center; padding-bottom: 3px; }
-        #ciz-page figure { margin: 0; width: 100%; text-align: center; font-size: 13px; }
-        #ciz-page img { width: 100%; max-height: 300px; object-fit: contain; border: 1px solid #cbd5e1; }
-        #ciz-page figure.pp img { width: calc(var(--ph-w) * 1cm); height: calc(var(--ph-h) * 1cm); object-fit: cover; border: 1px solid #0f172a; }
+        /* last page: citizenship only. Debtor on the top half, guarantor on the bottom half */
+        #ciz-page > div { display: flex; flex-direction: column; gap: 20px; }
+        #ciz-page .ciz-col { display: flex; flex-wrap: wrap; gap: 0 12px; }
+        #ciz-page figure { flex: 1 1 0; height: 482px; }
+        #ciz-page .ciz-col:only-child figure { height: 1002px; }
+        #ciz-page .ciz-h { flex: 0 0 100%; height: 28px; font-weight: 800; font-size: 15px; line-height: 22px; border-bottom: 2px solid #0f172a; text-align: center; }
+        #ciz-page figure { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; text-align: center; font-size: 13px; }
+        #ciz-page img { flex: 1; width: 100%; min-height: 0; object-fit: contain; border: 1px solid #cbd5e1; }
         .ciz-box textarea { width: 100%; margin-top: 8px; padding: 8px; }
         .ciz-box button { padding: 8px 16px; }
 
@@ -1809,9 +1811,9 @@ function renderCopies() {
     const wrap = page.querySelector('div');
     wrap.innerHTML = '';
     const hasCiz = ['bf', 'bb', 'gf', 'gb'].some(k => cizImages[k]);
-    /* everything on ONE A4 page: debtor on the left, guarantor on the right; photo first, then the card front and back */
+    /* everything on ONE A4 page: debtor on the left, guarantor on the right; card front and back only (photos are already on the tamsuk pages) */
     [['b', 'ऋणी'], ['g', 'धनजमानीकर्ता']].forEach(([w, title]) => {
-        const items = [[w + 'p', 'फोटो', 'pp'], [w + 'f', 'नागरिकता — अगाडि', ''], [w + 'b', 'नागरिकता — पछाडि', '']].filter(([k]) => cizImages[k] && hasCiz);
+        const items = [[w + 'f', 'नागरिकता — अगाडि', ''], [w + 'b', 'नागरिकता — पछाडि', '']].filter(([k]) => cizImages[k] && hasCiz);
         if (!items.length) return;
         const col = document.createElement('div'); col.className = 'ciz-col';
         const h = document.createElement('div'); h.className = 'ciz-h'; h.textContent = title; col.append(h);
