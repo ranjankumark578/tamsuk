@@ -16,7 +16,7 @@
   <input id="ls-join-id" placeholder="अर्को device को कोड" autocomplete="off" autocapitalize="characters">
   <button type="button" id="ls-join">Join</button><button type="button" id="ls-stop">Stop</button>
   <button type="button" id="ls-allow" hidden>✅ यो device लाई अनुमति दिनुहोस्</button>
-  <p id="ls-msg" role="status">Join गर्ने device को फारम host को विवरणले बदलिन्छ।</p>
+  <p id="ls-msg" role="status">जोड्दा खाली विवरण/फोटोले भरिएको हटाउँदैन। दुवैमा फरक भए host को रहन्छ।</p>
   <details><summary>TURN server (optional)</summary>
     <input id="ls-turn-url" placeholder="turn:host:3478"><input id="ls-turn-user" placeholder="username"><input id="ls-turn-pass" type="password" placeholder="password">
   </details>
@@ -53,12 +53,12 @@
 
     function send(msg) { if (conn && conn.open) conn.send(msg); }
 
-    async function sendKey(key, value) {
-        if (!key.startsWith('p:')) return send({ type: 'FIELD_UPDATE', payload: { key, v: ver[key] || 0, value } });
+    async function sendKey(key, value, full) {
+        if (!key.startsWith('p:')) return send({ type: 'FIELD_UPDATE', payload: { key, v: ver[key] || 0, value, full } });
         const file = cizImages[key.slice(2)]?.file;
         if (file && file.size > MAX_PHOTO) return status('Connected', 'फोटो 8 MB भन्दा ठूलो छ, पठाइएन।');
         /* PeerJS splits large binary messages into chunks itself */
-        send({ type: 'DOC_UPDATE', payload: { key, v: ver[key] || 0, data: file ? await file.arrayBuffer() : null, mime: file?.type } });
+        send({ type: 'DOC_UPDATE', payload: { key, v: ver[key] || 0, full, data: file ? await file.arrayBuffer() : null, mime: file?.type } });
     }
 
     /* note local changes (typing, scanning, Clear All, History → Open) and send them */
@@ -73,9 +73,30 @@
         }
     }
 
+    /* empty (or the form's built-in default) = nothing worth keeping */
+    function blank(key, value) {
+        if (key.startsWith('p:')) return !value;
+        if (key === 'include' || value === undefined) return false;
+        const v = JSON.parse(value);
+        if (key.startsWith('t:')) return !v;
+        const el = fields().find(e => e.id === key.slice(2));
+        return !v[0] || v[0] === el?.defaultValue;
+    }
+
     function apply(type, p, force) {
         scan();   // register unsent local edits first
         const mine = ver[p.key] || 0;
+        /* while connecting (full state), an empty value never replaces a filled detail or photo */
+        if (p.full) {
+            const here = snapshot()[p.key];
+            const noneThere = type === 'DOC_UPDATE' ? !p.data : blank(p.key, p.value);
+            if (noneThere && !blank(p.key, here)) {
+                ver[p.key] = Math.max(mine, p.v) + 1;
+                sendKey(p.key, here);          // give ours to the other device
+                return;
+            }
+            if (!noneThere && blank(p.key, here)) force = true;
+        }
         /* newer version wins; on a tie the host wins */
         if (!force && (p.v < mine || (p.v === mine && role === 'host'))) return;
         isApplyingRemoteUpdate = true;
@@ -115,7 +136,7 @@
 
     async function sendState() {
         scan();
-        for (const [key, value] of Object.entries(snapshot())) await sendKey(key, value);
+        for (const [key, value] of Object.entries(snapshot())) await sendKey(key, value, true);
         send({ type: 'STATE_SYNC', payload: 'done' });
     }
 
