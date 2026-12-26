@@ -2616,11 +2616,11 @@ async function trimScan(blob) {
     }
 
     /* ── saved lists (तमसुक History + बीमा Excel): merged both ways, deletes follow ── */
-    const LISTS = { h: 'tamsuk_history_v1', i: 'tamsuk_insurance' }, META = 'tamsuk_sync_lists';
+    const LISTS = { h: 'tamsuk_history_v1', i: 'tamsuk_insurance', u: 'tamsuk_users' }, META = 'tamsuk_sync_lists';
     let sentMeta = '';
     const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
     const hash = t => { let a = 5381, b = 52711; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return a.toString(36) + b.toString(36); };
-    const idOf = (k, o) => hash(JSON.stringify(k === 'h' ? o.data : [o.C, o.R, o.X]));
+    const idOf = (k, o) => hash(JSON.stringify(k === 'h' ? o.data : k === 'u' ? [o.name, o.dist, o.mun, o.tole] : [o.C, o.R, o.X]));
 
     /* per record: t = when it last changed, del = deleted, c = content hash */
     function readMeta() {
@@ -2707,6 +2707,28 @@ async function trimScan(blob) {
         }
     }
     setInterval(sendLists, 1500);
+
+    /* Generate / Save as PDF / History → Open show the preview on the other device too; Clear All hides it there */
+    const generateHere = window.generateTamsuk, clearHere = window.clearRecords;
+    window.generateTamsuk = function () {
+        const result = generateHere.apply(this, arguments);
+        if (result !== false && linked) { scan(); sendLists(); send({ type: 'ACTION', payload: 'generate' }); }
+        return result;
+    };
+    window.clearRecords = function () {
+        const ask = window.confirm;
+        let yes = false;
+        window.confirm = m => yes = ask.call(window, m);
+        try { clearHere.apply(this, arguments); } finally { window.confirm = ask; }
+        if (yes && linked) { scan(); send({ type: 'ACTION', payload: 'clear' }); }
+    };
+    function act(name) {
+        if (name === 'clear') return $('tamsuk-pdf-content').classList.remove('visible');
+        if (name !== 'generate' || nameClash(false)) return;
+        const save = window.saveHistory;
+        window.saveHistory = () => {};   // the sender already saved it; the list sync brings that record here
+        try { generateHere(); } finally { window.saveHistory = save; }
+    }
 
     /* note local changes (typing, scanning, Clear All, History → Open) and send them */
     function scan() {
@@ -2810,6 +2832,7 @@ async function trimScan(blob) {
         }
         if (!approved) return;    // nothing is accepted from an unapproved device
         if (m.type === 'FIELD_UPDATE' || m.type === 'DOC_UPDATE') apply(m.type, m.payload, firstSync);
+        if (m.type === 'ACTION') act(m.payload);
         if (m.type.startsWith('LIST_')) await onList(m.type, m.payload);
         if (m.type === 'STATE_SYNC' && firstSync) { firstSync = false; linked = true; status('Connected', 'Sync भइरहेको छ।'); saveSess(); holdScreen(); }
     }
@@ -3450,6 +3473,7 @@ select.us-pick{width:100%;padding:10px;margin-bottom:6px;font:inherit;border:1px
         if (write(list)) { form(); render(); }
     };
     open.onclick = () => { form(); render(); box.hidden = false; };
+    document.addEventListener('tamsuk-lists', () => { if (editing >= 0) form(); render(); });   // list changed on the other device
     $('us-new').onclick = () => form();
     $('us-close').onclick = () => box.hidden = true;
     const back = window.__back;
